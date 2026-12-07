@@ -16,3 +16,7 @@ Thumbs.db
 
 # Foto yang diupload user (dibuat di server, bukan bagian kode)
 uploads/foto/*
+
+# Kunci proses Auto Report
+database/*.lock
+database/*.json

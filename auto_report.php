@@ -1,0 +1,493 @@
+<?php
+/**
+ * auto_report.php : Auto Report Request MPP & Realisasi (yang sudah hadir) ke Telegram, lalu diteruskan ke WhatsApp.
+ *
+ * Jadwal kirim mengikuti jam di Pengaturan → Shift & jam kirim WA:
+ *   - "Kirim request"   → report Request MPP
+ *   - "Kirim realisasi" → report Realisasi (karyawan yang sudah hadir di Absensi)
+ * Gagal kirim dicoba ulang tiap menit sampai AR_WINDOW_MENIT setelah jam kirim.
+ *
+ * Dua cara meneruskan ke WhatsApp (pesan selalu ke Telegram dulu):
+ *   - relay    : HRIS di hosting. Pesan Telegram disematkan (pin) dan membawa data tujuan WA tersembunyi.
+ *                tg_wa_relay.php di PC WA Gateway membaca pesan tersemat itu, meneruskan ke WhatsApp,
+ *                lalu menambahkan tanda "✅ Diteruskan ke WhatsApp" yang dibaca balik oleh HRIS.
+ *   - langsung : HRIS jalan di PC yang sama dengan WA Gateway; HRIS memanggil gateway sendiri.
+ *
+ * Pengaturan & tombol kirim hanya untuk super admin.
+ *
+ * Penjadwal: Task Scheduler / cron tiap 1 menit menjalankan  php auto_report.php
+ * Tanpa itu (mis. hosting gratis), pengecekan ikut berjalan saat aplikasi sedang dipakai (paling cepat tiap 1 menit).
+ */
+
+if (PHP_SAPI !== 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+    http_response_code(403);
+    exit;
+}
+
+defined('AR_TG_API') || define('AR_TG_API', 'https://api.telegram.org');
+const AR_WINDOW_MENIT = 60;           // batas coba ulang setelah jam kirim
+const AR_RELAY_TUNGGU = 180;          // detik menunggu relay PC sebelum report berikutnya disematkan
+const AR_GATEWAY_DEFAULT = 'http://127.0.0.1:3311';
+const AR_LOCK_FILE = __DIR__ . '/database/auto_report.lock';
+// Data relay disisipkan sebagai tautan tak terlihat (domain contoh resmi, tidak pernah dibuka)
+const AR_RELAY_URL = 'https://example.com/hris-relay?d=';
+const AR_RELAY_OK = '✅ Diteruskan ke WhatsApp';
+const AR_RELAY_FAIL = '⚠️ Gagal diteruskan ke WhatsApp';
+
+/* ------------------------------ pengaturan ------------------------------ */
+
+function ar_lines($v): array {
+    return array_values(array_unique(array_filter(array_map('trim', preg_split('/[\r\n,]+/', (string)$v)))));
+}
+
+function auto_report_cfg(): array {
+    $s = settings_();
+    return [
+        'aktif'    => ($s['ar_aktif'] ?? '0') === '1',
+        'req'      => ($s['ar_req'] ?? '1') === '1',
+        'real'     => ($s['ar_real'] ?? '1') === '1',
+        'tgToken'  => trim((string)($s['ar_tg_token'] ?? '')),
+        'tgChats'  => ar_lines($s['ar_tg_chat'] ?? ''),
+        'waAktif'  => ($s['ar_wa_aktif'] ?? '1') === '1',
+        'waMode'   => ($s['ar_wa_mode'] ?? 'relay') === 'langsung' ? 'langsung' : 'relay',
+        'waUrl'    => rtrim(trim((string)($s['ar_wa_url'] ?? '')) ?: AR_GATEWAY_DEFAULT, '/'),
+        'waKey'    => trim((string)($s['ar_wa_key'] ?? '')),
+        'waTarget' => ar_lines($s['ar_wa_target'] ?? ''),
+        'pins'     => json_decode((string)($s['ar_tg_pins'] ?? ''), true) ?: [],
+        'cronAt'   => (int)($s['ar_cron_at'] ?? 0),
+        'tickAt'   => (int)($s['ar_tick_at'] ?? 0),
+    ];
+}
+
+/** Rahasia tidak pernah dikirim utuh ke browser. */
+function ar_mask(string $v): string {
+    return $v === '' ? '' : '••••••' . substr($v, -4);
+}
+
+function auto_report_get(array $u): array {
+    require_super($u);
+    $c = auto_report_cfg();
+    $jadwal = [];
+    foreach (shifts_() as $sh) {
+        $jadwal[] = ['kode' => $sh['kode'], 'nama' => $sh['nama'], 'mulai' => $sh['mulai'], 'selesai' => $sh['selesai'],
+            'kirimReq' => $sh['kirimReq'], 'kirim' => $sh['kirim']];
+    }
+    return [
+        'aktif'      => $c['aktif'],
+        'req'        => $c['req'],
+        'real'       => $c['real'],
+        'tgToken'    => ar_mask($c['tgToken']),
+        'tgTokenAda' => $c['tgToken'] !== '',
+        'tgChat'     => implode("\n", $c['tgChats']),
+        'waAktif'    => $c['waAktif'],
+        'waMode'     => $c['waMode'],
+        'waUrl'      => $c['waUrl'],
+        'waKey'      => ar_mask($c['waKey']),
+        'waKeyAda'   => $c['waKey'] !== '',
+        'waKeyLokal' => ar_local_gateway_key() !== null,
+        'waTarget'   => implode("\n", $c['waTarget']),
+        'cronAt'     => $c['cronAt'] ? date('Y-m-d H:i:s', $c['cronAt']) : '',
+        'cronOn'     => $c['cronAt'] > 0 && time() - $c['cronAt'] < 180,
+        'jadwal'     => $jadwal,
+        'log'        => db_all("SELECT * FROM log_auto_report ORDER BY updated_at DESC, id DESC LIMIT 30"),
+        'phpCmd'     => '"' . PHP_BINDIR . DIRECTORY_SEPARATOR . (PHP_OS_FAMILY === 'Windows' ? 'php.exe' : 'php') . '" "' . __FILE__ . '"',
+    ];
+}
+
+function auto_report_save(array $p, array $u): array {
+    require_super($u);
+    $v = [
+        'ar_aktif'     => !empty($p['aktif']) ? '1' : '0',
+        'ar_req'       => !empty($p['req']) ? '1' : '0',
+        'ar_real'      => !empty($p['real']) ? '1' : '0',
+        'ar_wa_aktif'  => !empty($p['waAktif']) ? '1' : '0',
+        'ar_wa_mode'   => ($p['waMode'] ?? 'relay') === 'langsung' ? 'langsung' : 'relay',
+        'ar_tg_chat'   => mb_substr(trim((string)($p['tgChat'] ?? '')), 0, 1000),
+        'ar_wa_target' => mb_substr(trim((string)($p['waTarget'] ?? '')), 0, 2000),
+    ];
+    $url = trim((string)($p['waUrl'] ?? ''));
+    if ($url !== '' && !preg_match('#^https?://[^\s]+$#i', $url)) throw new InvalidArgumentException('URL WA Gateway tidak valid.');
+    $v['ar_wa_url'] = $url;
+    $tok = trim((string)($p['tgToken'] ?? ''));
+    if ($tok !== '') {
+        if (!preg_match('/^\d{5,}:[A-Za-z0-9_-]{20,}$/', $tok)) throw new InvalidArgumentException('Format Token Bot Telegram tidak valid (contoh 123456789:AAH...).');
+        $v['ar_tg_token'] = $tok;
+    }
+    $key = trim((string)($p['waKey'] ?? ''));
+    if ($key !== '') $v['ar_wa_key'] = $key;
+    if (!empty($p['waKeyLokal'])) {
+        $lk = ar_local_gateway_key();
+        if ($lk === null) throw new RuntimeException('Kunci WA Gateway lokal tidak ditemukan di PC ini.');
+        $v['ar_wa_key'] = $lk['secret'];
+        $v['ar_wa_url'] = 'http://127.0.0.1:' . $lk['port'];
+    }
+    foreach (ar_lines($v['ar_tg_chat']) as $c) {
+        if (!preg_match('/^(-?\d{5,}|@[A-Za-z0-9_]{5,})$/', $c)) throw new InvalidArgumentException("Chat ID Telegram \"$c\" tidak valid.");
+    }
+    if ($v['ar_aktif'] === '1') {
+        $tokAda = $tok !== '' || auto_report_cfg()['tgToken'] !== '';
+        if (!$tokAda || !ar_lines($v['ar_tg_chat'])) throw new InvalidArgumentException('Isi Token Bot & Chat ID Telegram sebelum mengaktifkan Auto Report.');
+        if ($v['ar_wa_aktif'] === '1' && !ar_lines($v['ar_wa_target'])) throw new InvalidArgumentException('Isi tujuan WhatsApp (ID grup atau nomor), atau matikan terusan WhatsApp.');
+    }
+    set_settings($v);
+    audit_log($u['username'], 'AUTO_REPORT', ($v['ar_aktif'] === '1' ? 'Aktif' : 'Nonaktif') . ' · WA ' . ($v['ar_wa_aktif'] === '1' ? $v['ar_wa_mode'] : 'off'));
+    return auto_report_get($u);
+}
+
+/** Kunci gateway packstock di PC yang sama (bila ada), agar tidak perlu disalin manual. */
+function ar_local_gateway_key(): ?array {
+    $f = __DIR__ . '/../packstock/config/wa_gateway.json';
+    if (!is_file($f)) return null;
+    $j = json_decode((string)@file_get_contents($f), true);
+    return is_array($j) && !empty($j['secret']) ? ['secret' => (string)$j['secret'], 'port' => (int)($j['port'] ?? 3311)] : null;
+}
+
+/* ------------------------------ HTTP ------------------------------ */
+
+/** @return array{0:int,1:string,2:string} [kode HTTP, body, error] */
+function ar_http(string $method, string $url, ?array $json = null, array $headers = [], int $timeout = 30): array {
+    $headers[] = 'Content-Type: application/json';
+    $body = $json === null ? null : json_encode($json, JSON_UNESCAPED_UNICODE);
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST  => $method,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => $timeout,
+        ]);
+        if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        $out = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        return [$code, $out === false ? '' : (string)$out, $out === false ? ($err ?: 'tidak tersambung') : ''];
+    }
+    $ctx = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers), 'content' => $body ?? '',
+        'timeout' => $timeout, 'ignore_errors' => true]]);
+    $out = @file_get_contents($url, false, $ctx);
+    $code = 0;
+    foreach ($http_response_header ?? [] as $h) if (preg_match('#^HTTP/\S+\s+(\d+)#', $h, $m)) $code = (int)$m[1];
+    return [$code, $out === false ? '' : (string)$out, $out === false ? 'tidak tersambung' : ''];
+}
+
+/** Panggil Bot API Telegram. @return array{0:?array,1:?string} [result, error] */
+function ar_tg(string $token, string $method, array $params): array {
+    [, $out, $err] = ar_http('POST', AR_TG_API . "/bot{$token}/{$method}", $params);
+    if ($err !== '') return [null, 'Telegram: ' . $err];
+    $j = json_decode($out, true);
+    if (!empty($j['ok'])) return [is_array($j['result'] ?? null) ? $j['result'] : ['ok' => true], null];
+    return [null, 'Telegram: ' . (string)($j['description'] ?? mb_substr($out, 0, 200))];
+}
+
+/**
+ * Kirim teks ke satu chat Telegram. $relay = data tujuan WA yang disisipkan sebagai tautan tak terlihat.
+ * @return array{0:?int,1:?string} [message_id, error]
+ */
+function ar_tg_send(string $token, string $chat, string $text, ?array $relay = null): array {
+    $p = ['chat_id' => $chat, 'disable_web_page_preview' => true];
+    if ($relay !== null) {
+        $d = rtrim(strtr(base64_encode(json_encode($relay, JSON_UNESCAPED_SLASHES)), '+/', '-_'), '=');
+        $p['parse_mode'] = 'HTML';
+        $p['text'] = htmlspecialchars(mb_substr($text, 0, 3500), ENT_NOQUOTES, 'UTF-8') . '<a href="' . AR_RELAY_URL . $d . '">&#8203;</a>';
+    } else {
+        $p['text'] = mb_substr($text, 0, 4096);
+    }
+    [$r, $e] = ar_tg($token, 'sendMessage', $p);
+    return [$r ? (int)($r['message_id'] ?? 0) : null, $e];
+}
+
+/** Sematkan pesan report (tanpa notifikasi) dan lepas sematan report sebelumnya. */
+function ar_tg_pin(array $c, string $chat, int $msgId): ?string {
+    $old = (int)($c['pins'][$chat] ?? 0);
+    if ($old && $old !== $msgId) ar_tg($c['tgToken'], 'unpinChatMessage', ['chat_id' => $chat, 'message_id' => $old]);
+    [, $e] = ar_tg($c['tgToken'], 'pinChatMessage', ['chat_id' => $chat, 'message_id' => $msgId, 'disable_notification' => true]);
+    if ($e !== null) return $e . ' (jadikan bot admin dengan izin "Sematkan pesan")';
+    $pins = auto_report_cfg()['pins'];
+    $pins[$chat] = $msgId;
+    set_settings(['ar_tg_pins' => json_encode($pins)]);
+    return null;
+}
+
+function ar_wa_call(array $c, string $method, string $path, ?array $body = null, int $timeout = 30): array {
+    [, $out, $err] = ar_http($method, $c['waUrl'] . $path, $body, ['X-Gateway-Key: ' . $c['waKey']], $timeout);
+    if ($err !== '') return ['success' => false, 'message' => 'WA Gateway tidak berjalan (' . $err . ').'];
+    $j = json_decode($out, true);
+    return is_array($j) ? $j : ['success' => false, 'message' => mb_substr($out, 0, 200)];
+}
+
+/** Kirim teks ke WhatsApp (ID grup ...@g.us atau nomor). null = berhasil. */
+function ar_wa_send(array $c, string $target, string $text, array $mentions): ?string {
+    $to = str_contains($target, '@') ? $target : norm_hp($target);
+    $r = ar_wa_call($c, 'POST', '/send', ['to' => $to, 'text' => $text, 'mentions' => $mentions], 180);
+    return !empty($r['success']) ? null : 'WhatsApp: ' . (string)($r['message'] ?? 'gagal');
+}
+
+/* ------------------------------ isi report ------------------------------ */
+
+/** Teks tampil (nama), teks WhatsApp (@nomor agar ter-tag) & nomor yang di-tag; null bila belum ada data. */
+function ar_build(string $tanggal, string $kode, string $tipe): ?array {
+    $st = order_state_($tanggal, $kode);
+    if ($tipe === 'REQ' && !$st['req'] && (int)$st['request'] <= 0) return null;
+    if ($tipe === 'REAL' && !$st['realIds'] && (int)$st['request'] <= 0) return null;
+    $wa = order_text($tipe, $st, false);
+    preg_match_all('/@(\d{10,15})\b/', $wa, $m);
+    return ['tampil' => order_text($tipe, $st, true), 'wa' => $wa, 'mentions' => array_values(array_unique($m[1]))];
+}
+
+/* ------------------------------ pengiriman ------------------------------ */
+
+function ar_row(string $tanggal, string $kode, string $tipe): ?array {
+    return db_row("SELECT * FROM log_auto_report WHERE tanggal = ? AND shift = ? AND tipe = ?", [$tanggal, $kode, $tipe]);
+}
+
+/** Mode relay: baca pesan tersemat di chat relay; tanda dari relay PC menentukan status WhatsApp. */
+function ar_check_relay(array $c, array $row): array {
+    $chat = $c['tgChats'][0] ?? '';
+    $msgId = (int)((json_decode((string)$row['tg_ok'], true) ?: [])[$chat] ?? 0);
+    if ($chat === '' || !$msgId || $c['tgToken'] === '') return $row;
+    [$r] = ar_tg($c['tgToken'], 'getChat', ['chat_id' => $chat]);
+    $pm = $r['pinned_message'] ?? null;
+    if (!$pm || (int)($pm['message_id'] ?? 0) !== $msgId) return $row;
+    $text = (string)($pm['text'] ?? '');
+    $now = date('Y-m-d H:i:s');
+    if (str_contains($text, AR_RELAY_OK)) {
+        db_update('log_auto_report', ['status' => 'OK', 'wa_at' => $now, 'updated_at' => $now,
+            'detail' => 'Telegram → diteruskan ke WhatsApp oleh relay PC'], 'id = ?', [$row['id']]);
+        log_wa_entry($row['tanggal'], $row['shift'], 'AUTO REPORT ' . ($row['tipe'] === 'REQ' ? 'REQUEST' : 'REALISASI'), 'Terkirim: Telegram → WhatsApp (relay)', 'auto');
+    } elseif (str_contains($text, AR_RELAY_FAIL)) {
+        $why = trim(mb_substr($text, mb_strpos($text, AR_RELAY_FAIL)), " \n");
+        // Gagal di relay: kirim ulang dari awal pada pengecekan berikutnya (masih dalam batas waktu)
+        db_update('log_auto_report', ['status' => 'GAGAL', 'tg_ok' => '{}', 'updated_at' => $now, 'detail' => mb_substr($why, 0, 500)], 'id = ?', [$row['id']]);
+    }
+    return ar_row($row['tanggal'], $row['shift'], $row['tipe']);
+}
+
+/**
+ * Kirim satu report (tanggal, shift, REQ/REAL): Telegram dulu, lalu WhatsApp (relay PC atau langsung).
+ * Tujuan yang sudah berhasil tidak dikirim ulang; $force = kirim ulang semuanya (tombol Kirim sekarang).
+ * Hasil: baris log + '_sent' (true bila ada pesan Telegram baru terkirim).
+ */
+function ar_process(array $c, string $tanggal, string $kode, string $tipe, string $via, bool $force = false): array {
+    $row = ar_row($tanggal, $kode, $tipe);
+    if ($row && !$force && $row['status'] === 'OK') return $row + ['_sent' => false];
+    if ($row && !$force && $row['status'] === 'TERUSKAN') return ar_check_relay($c, $row) + ['_sent' => false];
+
+    $now = date('Y-m-d H:i:s');
+    $tgMsg = $force || !$row ? [] : (json_decode((string)$row['tg_ok'], true) ?: []);   // chat => message_id
+    $waDone = $force || !$row ? [] : (json_decode((string)$row['wa_ok'], true) ?: []);
+    if (isset($tgMsg[0])) $tgMsg = [];   // format lama (daftar), bukan chat => message_id
+    $data = ['via' => $via, 'updated_at' => $now, 'percobaan' => (int)($row['percobaan'] ?? 0) + 1];
+    $relay = $c['waAktif'] && $c['waMode'] === 'relay';
+    $sent = false;
+
+    $msg = ar_build($tanggal, $kode, $tipe);
+    $errors = [];
+    if ($msg === null) {
+        $data['status'] = 'KOSONG';
+        $data['detail'] = $tipe === 'REQ' ? 'Belum ada Request MPP untuk shift ini.' : 'Belum ada karyawan yang hadir / request untuk shift ini.';
+    } elseif ($c['tgToken'] === '' || !$c['tgChats']) {
+        $data['status'] = 'GAGAL';
+        $data['detail'] = 'Token Bot / Chat ID Telegram belum diisi.';
+    } else {
+        // Pesan yang diteruskan ke WA = pesan Telegram yang sama (format @nomor agar ter-tag di WA)
+        $text = $c['waAktif'] ? $msg['wa'] : $msg['tampil'];
+
+        // 1) Telegram. Mode relay: chat pertama membawa data tujuan WA & disematkan untuk relay PC.
+        foreach ($c['tgChats'] as $i => $chat) {
+            if (!empty($tgMsg[$chat])) continue;
+            $payload = $relay && $i === 0 ? ['k' => "$tanggal|$kode|$tipe", 'to' => $c['waTarget'], 'm' => $msg['mentions']] : null;
+            [$id, $e] = ar_tg_send($c['tgToken'], $chat, $text, $payload);
+            if (!$id) { $errors[] = $e . " ($chat)"; continue; }
+            $sent = true;
+            if ($payload !== null && ($pe = ar_tg_pin($c, $chat, $id)) !== null) { $errors[] = $pe; continue; }
+            $tgMsg[$chat] = $id;
+        }
+        $tgOk = !array_diff($c['tgChats'], array_keys($tgMsg));
+        if ($tgOk) $data['tg_at'] = $row && !$force && !empty($row['tg_at']) ? $row['tg_at'] : $now;
+
+        // 2) WhatsApp: hanya setelah Telegram berhasil
+        $waOk = !$c['waAktif'];
+        if ($c['waAktif'] && $tgOk && $relay) {
+            $data['status'] = 'TERUSKAN';
+        } elseif ($c['waAktif'] && $tgOk) {
+            if ($c['waKey'] === '' || !$c['waTarget']) {
+                $errors[] = 'WhatsApp: kunci gateway / tujuan belum diisi.';
+            } else {
+                foreach ($c['waTarget'] as $t) {
+                    if (in_array($t, $waDone, true)) continue;
+                    $e = ar_wa_send($c, $t, $msg['wa'], $msg['mentions']);
+                    if ($e === null) $waDone[] = $t; else $errors[] = $e . " ($t)";
+                }
+                $waOk = !array_diff($c['waTarget'], $waDone);
+                if ($waOk) $data['wa_at'] = $now;
+            }
+        }
+        $data['status'] ??= $tgOk && $waOk ? 'OK' : 'GAGAL';
+        $data['detail'] = $errors ? mb_substr(implode(' · ', $errors), 0, 1000)
+            : ($data['status'] === 'TERUSKAN' ? 'Terkirim ke Telegram, menunggu relay PC meneruskan ke WhatsApp'
+                : 'Telegram ' . count($tgMsg) . ' chat' . ($c['waAktif'] ? ' → WhatsApp ' . count($waDone) . ' tujuan' : ''));
+    }
+    $data['tg_ok'] = json_encode((object)$tgMsg);
+    $data['wa_ok'] = json_encode(array_values($waDone));
+
+    if ($row) {
+        db_update('log_auto_report', $data, 'id = ?', [$row['id']]);
+    } else {
+        db_insert('log_auto_report', $data + ['tanggal' => $tanggal, 'shift' => $kode, 'tipe' => $tipe, 'waktu' => $now]);
+    }
+    if (in_array($data['status'], ['OK', 'GAGAL'], true)) {
+        log_wa_entry($tanggal, $kode, 'AUTO REPORT ' . ($tipe === 'REQ' ? 'REQUEST' : 'REALISASI'),
+            ($data['status'] === 'OK' ? 'Terkirim: ' : 'Gagal: ') . $data['detail'], $via === 'manual' ? 'super admin' : 'auto');
+    }
+    return ar_row($tanggal, $kode, $tipe) + ['_sent' => $sent];
+}
+
+/**
+ * Tanggal shift yang dilaporkan untuk jam kirim pada hari $d.
+ * REQ: jam kirim ≥ jam mulai shift → request untuk shift BESOK (aturan di Pengaturan).
+ * REAL: shift lewat tengah malam & jam kirim setelah 00:00 → realisasi shift yang mulai KEMARIN.
+ */
+function ar_shift_date(array $sh, string $tipe, string $d, int $kirimMin): string {
+    if ($tipe === 'REQ') return $kirimMin >= $sh['startMin'] ? date('Y-m-d', strtotime($d . ' +1 day')) : $d;
+    if ($sh['endMin'] > 1440 && $kirimMin < $sh['startMin'] && $kirimMin <= $sh['endMin'] - 1440) return date('Y-m-d', strtotime($d . ' -1 day'));
+    return $d;
+}
+
+/** Jalankan pengecekan jadwal: dipanggil Task Scheduler / cron (cli) atau saat aplikasi dipakai (web). */
+function auto_report_run(string $via): array {
+    $c = auto_report_cfg();
+    if ($via === 'cli') set_settings(['ar_cron_at' => (string)time()]);
+    if (!$c['aktif']) return ['aktif' => false];
+
+    $fp = @fopen(AR_LOCK_FILE, 'c');
+    if (!$fp || !flock($fp, LOCK_EX | LOCK_NB)) return ['sibuk' => true];
+    $done = [];
+    try {
+        $relay = $c['waAktif'] && $c['waMode'] === 'relay';
+        // Mode relay: relay PC hanya melihat pesan tersemat terakhir, jadi satu report baru per giliran
+        if ($relay) {
+            $p = db_row("SELECT * FROM log_auto_report WHERE status = 'TERUSKAN' AND updated_at >= ? ORDER BY updated_at DESC",
+                [date('Y-m-d H:i:s', time() - AR_RELAY_TUNGGU)]);
+            if ($p && (ar_check_relay($c, $p)['status'] ?? '') === 'TERUSKAN') return ['aktif' => true, 'menunggu' => "{$p['tanggal']} {$p['shift']} {$p['tipe']}"];
+        }
+        $now = time();
+        foreach (shifts_() as $sh) {
+            foreach (['REQ' => $c['req'] ? $sh['kirimReq'] : '', 'REAL' => $c['real'] ? $sh['kirim'] : ''] as $tipe => $jam) {
+                if (!preg_match('/^\d{2}:\d{2}$/', (string)$jam)) continue;
+                $kirimMin = time_to_min($jam);
+                foreach ([date('Y-m-d', $now), date('Y-m-d', $now - 86400)] as $d) {
+                    $due = strtotime("$d $jam:00");
+                    if ($now < $due || $now > $due + AR_WINDOW_MENIT * 60) continue;
+                    $tgl = ar_shift_date($sh, $tipe, $d, $kirimMin);
+                    $r = ar_process($c, $tgl, $sh['kode'], $tipe, $via);
+                    $done[] = "$tgl {$sh['kode']} $tipe: " . ($r['status'] ?? '?');
+                    if ($relay && !empty($r['_sent'])) return ['aktif' => true, 'diproses' => $done];
+                }
+            }
+        }
+    } finally {
+        flock($fp, LOCK_UN);
+        fclose($fp);
+    }
+    return ['aktif' => true, 'diproses' => $done];
+}
+
+/** Perlu cek jadwal dari request web? Hanya bila Task Scheduler tidak jalan & belum dicek 1 menit terakhir. */
+function auto_report_should_tick(): bool {
+    try {
+        $c = auto_report_cfg();
+        if (!$c['aktif'] || time() - $c['cronAt'] < 180 || time() - $c['tickAt'] < 60) return false;
+        set_settings(['ar_tick_at' => (string)time()]);
+        return true;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+/** Tombol "Kirim sekarang" (super admin): kirim ulang report tanggal & shift tertentu. */
+function auto_report_send_now(array $p, array $u): array {
+    require_super($u);
+    $tanggal = (string)($p['tanggal'] ?? date('Y-m-d'));
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal)) throw new InvalidArgumentException('Tanggal tidak valid.');
+    $kode = strtoupper(trim((string)($p['shift'] ?? '')));
+    if (!isset(shift_map_()[$kode])) throw new InvalidArgumentException('Shift tidak dikenal.');
+    $tipe = strtoupper((string)($p['tipe'] ?? 'REQ')) === 'REAL' ? 'REAL' : 'REQ';
+    $r = ar_process(auto_report_cfg(), $tanggal, $kode, $tipe, 'manual', true);
+    unset($r['_sent']);
+    audit_log($u['username'], 'AUTO_REPORT_KIRIM', "$tanggal $kode $tipe: " . ($r['status'] ?? '?'));
+    return ['hasil' => $r, 'cfg' => auto_report_get($u)];
+}
+
+/** Perbarui status relay (dipakai tombol Muat ulang riwayat). */
+function auto_report_refresh(array $u): array {
+    require_super($u);
+    $c = auto_report_cfg();
+    $p = db_row("SELECT * FROM log_auto_report WHERE status = 'TERUSKAN' ORDER BY updated_at DESC");
+    if ($p) ar_check_relay($c, $p);
+    return auto_report_get($u);
+}
+
+/** Tes koneksi: pesan uji ke Telegram, lalu WA Gateway (mode langsung) atau syarat relay. */
+function auto_report_test(array $u): array {
+    require_super($u);
+    $c = auto_report_cfg();
+    $out = ['tg' => [], 'wa' => null];
+    if ($c['tgToken'] === '' || !$c['tgChats']) {
+        $out['tg'][] = 'Token Bot / Chat ID belum diisi.';
+    } else {
+        foreach ($c['tgChats'] as $chat) {
+            [$id, $e] = ar_tg_send($c['tgToken'], $chat, "✅ Tes Auto Report HRIS\n" . date('d/m/Y H:i'));
+            $out['tg'][] = $chat . ': ' . ($e ?? 'OK');
+        }
+    }
+    if (!$c['waAktif']) return $out;
+    if ($c['waMode'] === 'relay') {
+        $chat = $c['tgChats'][0] ?? '';
+        if ($chat === '' || $c['tgToken'] === '') {
+            $out['wa'] = 'Lengkapi Telegram dulu.';
+        } else {
+            [$m] = ar_tg($c['tgToken'], 'getChatMember', ['chat_id' => $chat, 'user_id' => (int)explode(':', $c['tgToken'])[0]]);
+            $st = (string)($m['status'] ?? '');
+            $private = (bool)preg_match('/^\d+$/', $chat);   // chat pribadi: bot selalu boleh menyematkan
+            $canPin = $private || $st === 'creator' || ($st === 'administrator' && !empty($m['can_pin_messages']));
+            $out['wa'] = 'Mode relay: ' . ($canPin ? 'bot boleh menyematkan pesan di chat ' . $chat . '. ' : 'bot BELUM bisa menyematkan pesan di chat ' . $chat . ' — jadikan admin dengan izin "Sematkan pesan". ')
+                . 'Pastikan tg_wa_relay.php berjalan di PC WA Gateway.';
+        }
+        return $out;
+    }
+    if ($c['waKey'] === '') {
+        $out['wa'] = 'Kunci WA Gateway belum diisi.';
+    } else {
+        $r = ar_wa_call($c, 'GET', '/status', null, 10);
+        $d = $r['data'] ?? [];
+        $out['wa'] = !empty($r['success'])
+            ? (($d['state'] ?? '') === 'open' ? 'Terhubung' . (!empty($d['me']['name']) ? ' sebagai ' . $d['me']['name'] : '') : 'Gateway jalan, WhatsApp belum terhubung (' . ($d['state'] ?? '?') . ').')
+            : (string)($r['message'] ?? 'Gagal');
+    }
+    return $out;
+}
+
+/** Daftar grup WhatsApp dari gateway (mode langsung), untuk dipilih sebagai tujuan. */
+function auto_report_groups(array $u): array {
+    require_super($u);
+    $c = auto_report_cfg();
+    if ($c['waKey'] === '') throw new RuntimeException('Isi & simpan kunci WA Gateway dulu (mode langsung). Pada mode relay, jalankan "php tg_wa_relay.php grup" di PC gateway.');
+    $r = ar_wa_call($c, 'GET', '/groups', null, 30);
+    if (empty($r['success'])) throw new RuntimeException((string)($r['message'] ?? 'Gagal mengambil grup.'));
+    return $r['data'] ?? [];
+}
+
+/* ------------------------------ Task Scheduler (CLI) ------------------------------ */
+
+if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
+    require_once __DIR__ . '/config.php';
+    require_once __DIR__ . '/db.php';
+    require_once __DIR__ . '/auth.php';
+    require_once __DIR__ . '/master.php';
+    require_once __DIR__ . '/wa.php';
+    $r = auto_report_run('cli');
+    echo date('Y-m-d H:i:s') . ' ' . json_encode($r, JSON_UNESCAPED_UNICODE) . PHP_EOL;
+    exit(0);
+}

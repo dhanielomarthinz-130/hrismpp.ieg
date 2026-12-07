@@ -188,6 +188,25 @@ CREATE TABLE IF NOT EXISTS `log_wa` (
   `oleh` VARCHAR(50) NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 13b. log_auto_report (Auto Report Telegram -> WhatsApp)
+CREATE TABLE IF NOT EXISTS `log_auto_report` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `waktu` VARCHAR(30) NOT NULL,
+  `tanggal` VARCHAR(20) NOT NULL,
+  `shift` VARCHAR(30) NOT NULL,
+  `tipe` VARCHAR(10) NOT NULL,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'GAGAL',
+  `tg_ok` TEXT NULL,
+  `wa_ok` TEXT NULL,
+  `tg_at` VARCHAR(30) NULL,
+  `wa_at` VARCHAR(30) NULL,
+  `percobaan` INT NOT NULL DEFAULT 0,
+  `detail` TEXT NULL,
+  `via` VARCHAR(20) NULL,
+  `updated_at` VARCHAR(30) NULL,
+  UNIQUE KEY `idx_auto_report` (`tanggal`, `shift`, `tipe`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 14. audit
 CREATE TABLE IF NOT EXISTS `audit` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,

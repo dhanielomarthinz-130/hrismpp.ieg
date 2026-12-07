@@ -71,6 +71,20 @@ Tim/role pengguna, area & PIC, checklist audit, dan aturan poin diatur di **Moni
 
 ---
 
+### Auto Report Telegram → WhatsApp (khusus Super Admin)
+
+Menu **Super admin → Maintenance → tab Auto Report**. Report **Request MPP** dan **Realisasi (karyawan yang sudah hadir)** dikirim otomatis pada jam "Kirim request" / "Kirim realisasi" di Pengaturan → Shift. Pesan dikirim ke **Telegram dulu**, lalu pesan yang sama diteruskan ke **WhatsApp** (tag @nomor ikut). Gagal kirim dicoba ulang tiap menit sampai 60 menit setelah jam kirim; riwayat tampil di halaman yang sama.
+
+Dua cara meneruskan ke WhatsApp:
+
+- **Lewat relay Telegram** (HRIS di hosting): report disematkan (pin) di Chat ID pertama. `tg_wa_relay.php` di PC WA Gateway (IMS/packstock) membaca pesan tersemat itu, meneruskannya ke WhatsApp, lalu menandai pesan dengan ✅ yang dibaca balik oleh HRIS.
+  1. Jadikan bot **admin** grup Telegram dengan izin **Sematkan pesan**.
+  2. Di PC gateway jalankan sekali `C:\xampp\php\php.exe tg_wa_relay.php`, lalu isi `database/tg_wa_relay.json` (`bot_token` & `chat_id` = Chat ID pertama di HRIS). Kunci gateway dibaca otomatis dari `../packstock/config/wa_gateway.json`.
+  3. Buat Task Scheduler tiap 1 menit: `C:\xampp\php\php.exe <folder>\tg_wa_relay.php`. ID grup WA bisa dilihat dengan `php tg_wa_relay.php grup`.
+- **Langsung** (HRIS di PC yang sama dengan WA Gateway): HRIS memanggil gateway sendiri; centang "Pakai WA Gateway IMS di PC ini".
+
+Penjadwal HRIS: bila bisa, jalankan `php auto_report.php` tiap 1 menit (Task Scheduler/cron). Tanpa itu (hosting gratis), pengecekan ikut berjalan saat aplikasi sedang dipakai.
+
 ## 🗄️ Pilihan Database
 
 Aplikasi ini mendukung dua jenis database melalui PDO:

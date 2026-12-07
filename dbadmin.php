@@ -22,12 +22,13 @@ const DBA_TABLES = [
     'week_locks'     => 'Kunci minggu',
     'outbox_wa'      => 'Antrean WhatsApp',
     'log_wa'         => 'Log WhatsApp',
+    'log_auto_report' => 'Log Auto Report',
     'audit'          => 'Audit log',
     'settings'       => 'Pengaturan sistem',
 ];
 
 const DBA_MASK_COLS = ['password_hash', 'token'];
-const DBA_MASK_SETTINGS = ['wa_token', 'bot_token'];
+const DBA_MASK_SETTINGS = ['wa_token', 'bot_token', 'ar_tg_token', 'ar_wa_key'];
 
 function dba_table_(string $t): string {
     $t = strtolower(trim($t));

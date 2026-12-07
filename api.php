@@ -23,6 +23,7 @@ require_once __DIR__ . '/wa.php';
 require_once __DIR__ . '/export.php';
 require_once __DIR__ . '/dbadmin.php';
 require_once __DIR__ . '/lima_r.php';
+require_once __DIR__ . '/auto_report.php';
 
 // Tangkap input JSON
 $rawInput = file_get_contents('php://input');
@@ -184,6 +185,13 @@ try {
         'waGroups'        => $admin(fn() => []), // daftar grup hanya tersedia lewat bot WhatsApp eksternal
         'waStatus'        => fn() => wa_status($payload, $user),
         'waLog'           => fn() => wa_log($payload, $user),
+        // Auto Report Telegram → WhatsApp (khusus super admin; dicek lagi di tiap fungsi)
+        'autoReport'      => fn() => auto_report_get($user),
+        'autoReportSave'  => fn() => auto_report_save($payload, $user),
+        'autoReportKirim' => fn() => auto_report_send_now($payload, $user),
+        'autoReportTes'   => fn() => auto_report_test($user),
+        'autoReportGrup'  => fn() => auto_report_groups($user),
+        'autoReportCek'   => fn() => auto_report_refresh($user),
         'waAuto'          => function () use ($payload, $user) {
             require_admin($user);
             set_settings(['wa_auto' => !empty($payload['aktif']) ? '1' : '0']);
@@ -219,7 +227,22 @@ try {
     }
 
     $result = $routes[$action]();
-    echo json_encode(['ok' => true, 'data' => $result]);
+    $json = json_encode(['ok' => true, 'data' => $result]);
+
+    // Auto Report tanpa Task Scheduler: kirim respons dulu, lalu cek jadwal kirim di belakang
+    if (auto_report_should_tick() && !ini_get('zlib.output_compression')) {
+        ignore_user_abort(true);
+        while (ob_get_level() > 0) ob_end_clean();
+        header('Content-Length: ' . strlen($json));
+        header('Connection: close');
+        echo $json;
+        flush();
+        if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
+        set_time_limit(300);
+        try { auto_report_run('web'); } catch (Throwable $e) { error_log('[HRIS AutoReport] ' . $e->getMessage()); }
+        exit;
+    }
+    echo $json;
 
 } catch (Throwable $e) {
     $isAuthErr = !empty($e->auth) || ($e->getMessage() === 'Sesi berakhir, silakan login ulang.');

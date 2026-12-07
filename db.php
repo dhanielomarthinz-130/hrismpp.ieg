@@ -262,6 +262,25 @@ function init_db_tables(PDO $pdo, string $driver): void {
         oleh VARCHAR(50) NULL
     );");
 
+    // 13b. log_auto_report (Auto Report Telegram → WhatsApp, satu baris per tanggal + shift + jenis)
+    $pdo->exec("CREATE TABLE IF NOT EXISTS log_auto_report (
+        id $autoInc,
+        waktu VARCHAR(30) NOT NULL,
+        tanggal VARCHAR(20) NOT NULL,
+        shift VARCHAR(30) NOT NULL,
+        tipe VARCHAR(10) NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'GAGAL',
+        tg_ok TEXT NULL,
+        wa_ok TEXT NULL,
+        tg_at VARCHAR(30) NULL,
+        wa_at VARCHAR(30) NULL,
+        percobaan INT NOT NULL DEFAULT 0,
+        detail TEXT NULL,
+        via VARCHAR(20) NULL,
+        updated_at VARCHAR(30) NULL,
+        UNIQUE (tanggal, shift, tipe)
+    );");
+
     // 14. audit
     $pdo->exec("CREATE TABLE IF NOT EXISTS audit (
         id $autoInc,
