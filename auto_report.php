@@ -156,13 +156,7 @@ function auto_report_save(array $p, array $u): array {
     // Nama Bot WA: dipasang di WA Gateway (berlaku untuk nomor bot yang sama dengan IMS)
     $note = '';
     $botChanged = $v['ar_wa_bot_on'] !== ($old['botOn'] ? '1' : '0') || ($v['ar_wa_bot_on'] === '1' && $v['ar_wa_bot_name'] !== $old['botName']);
-    if ($botChanged) {
-        $c = auto_report_cfg();
-        $r = $c['botOn'] && $c['botName'] !== ''
-            ? ar_wa_call($c, 'POST', '/profile-name', ['name' => $c['botName']])
-            : ar_wa_call($c, 'POST', '/profile-name', ['enabled' => false]);
-        if (empty($r['success'])) $note = 'Nama Bot belum terpasang: ' . (string)($r['message'] ?? 'gagal') . ' Atur Nama Bot di IMS → Akun Bot bila HRIS di hosting.';
-    }
+    if ($botChanged && ($e = ar_apply_bot_name(auto_report_cfg())) !== null) $note = 'Nama Bot belum terpasang: ' . $e;
     audit_log($u['username'], 'AUTO_REPORT', ($v['ar_aktif'] === '1' ? 'Aktif' : 'Nonaktif') . ' · TG ' . ($v['ar_tg_aktif'] === '1' ? 'on' : 'off') . ' · WA ' . ($v['ar_wa_aktif'] === '1' ? $v['ar_wa_mode'] : 'off'));
     return auto_report_get($u) + ['note' => $note];
 }
@@ -515,39 +509,123 @@ function auto_report_test(array $u): array {
     return $out;
 }
 
+/* ------------------------------ kotak pesan relay (perintah WA dari hosting) ------------------------------ */
+/*
+ * HRIS di hosting tidak bisa memanggil WA Gateway di PC. Perintah & status ditukar lewat akun bot Telegram
+ * (bisa dibaca & ditulis HRIS maupun relay dengan token yang sama, tidak tampil di grup):
+ *   HRIS → relay : deskripsi singkat bot, bahasa AR_MB_CMD  = JSON {id, a: pair|qr|logout|name|groups, p, n, t}
+ *   relay → HRIS : daftar perintah bot, bahasa AR_MB_STAT = s0 (JSON status), q00.. (gambar QR base64), g00.. (grup)
+ */
+const AR_MB_CMD = 'xh';
+const AR_MB_STAT = 'zu';
+const AR_MB_HIDUP = 120;   // detik: status relay lebih tua dari ini = relay PC tidak aktif
+
+/** Kirim perintah ke relay PC. null = berhasil. */
+function ar_mb_send(array $c, array $cmd): ?string {
+    $cmd = ['id' => bin2hex(random_bytes(4))] + $cmd + ['t' => time()];
+    $json = json_encode($cmd, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if (mb_strlen($json) > 120) return 'Perintah terlalu panjang.';
+    [, $e] = ar_tg($c['tgToken'], 'setMyShortDescription', ['short_description' => $json, 'language_code' => AR_MB_CMD]);
+    return $e;
+}
+
+/** Status terakhir dari relay PC, dalam bentuk yang sama dengan /status gateway. */
+function ar_mb_read(array $c): ?array {
+    [$r, $e] = ar_tg($c['tgToken'], 'getMyCommands', ['language_code' => AR_MB_STAT]);
+    if ($e !== null || !is_array($r)) return null;
+    $m = [];
+    foreach ($r as $x) if (isset($x['command'], $x['description'])) $m[$x['command']] = (string)$x['description'];
+    $st = json_decode($m['s0'] ?? '', true);
+    if (!is_array($st)) return null;
+    ksort($m);
+    $qr = '';
+    $groups = [];
+    foreach ($m as $k => $v) {
+        if (preg_match('/^q\d+$/', $k)) $qr .= $v;
+        if (preg_match('/^g\d+$/', $k)) {
+            $g = explode('|', $v, 3);
+            if (count($g) === 3) $groups[] = ['id' => $g[0], 'size' => (int)$g[1], 'subject' => $g[2]];
+        }
+    }
+    return [
+        't'      => (int)($st['t'] ?? 0),
+        'cmd'    => (string)($st['c'] ?? ''),
+        'hasil'  => (string)($st['r'] ?? ''),
+        'groups' => $groups,
+        'data'   => [
+            'state' => (string)($st['st'] ?? 'idle'),
+            'me' => !empty($st['p']) ? ['name' => $st['n'] ?? null, 'phone' => $st['p']] : null,
+            'pairing_code' => $st['pc'] ?? null,
+            'qr' => $qr !== '' ? 'data:image/png;base64,' . $qr : null,
+            'error' => $st['e'] ?? null,
+        ],
+    ];
+}
+
 /**
- * Kartu Akun Bot → WhatsApp: status / pairing / QR / putuskan lewat WA Gateway (sama seperti IMS).
- * Hanya bisa bila HRIS menjangkau gateway (HRIS di PC gateway). Di hosting, hasilnya "tidak terjangkau".
+ * Kartu Akun Bot → WhatsApp: status / pairing / QR / putuskan (sama seperti IMS).
+ * Mode langsung: HRIS memanggil WA Gateway sendiri. Mode relay: lewat kotak pesan ke relay PC.
  */
 function auto_report_wa(array $p, array $u): array {
     require_super($u);
     $c = auto_report_cfg();
-    if ($c['waKey'] === '') {
-        return ['success' => false, 'unreachable' => true, 'message' => 'Kunci WA Gateway belum diisi (bagian Cara meneruskan).'];
-    }
     $aksi = (string)($p['aksi'] ?? 'status');
+    if (!in_array($aksi, ['status', 'pair', 'qr', 'logout'], true)) throw new InvalidArgumentException('Aksi tidak dikenal.');
+    $phone = '';
     if ($aksi === 'pair') {
         $phone = norm_hp((string)($p['phone'] ?? $c['waPhone']));
         if (strlen($phone) < 10) throw new InvalidArgumentException('Isi nomor WA pengirim dulu.');
         set_settings(['ar_wa_phone' => (string)($p['phone'] ?? $c['waPhone'])]);
-        $r = ar_wa_call($c, 'POST', '/pair', ['phone' => $phone]);
-    } elseif ($aksi === 'qr') {
-        $r = ar_wa_call($c, 'POST', '/qr', []);
-    } elseif ($aksi === 'logout') {
-        $r = ar_wa_call($c, 'POST', '/logout', []);
-        audit_log($u['username'], 'AUTO_REPORT_WA', 'Putuskan WhatsApp');
-    } else {
-        $r = ar_wa_call($c, 'GET', '/status', null, 10);
     }
+    if ($aksi === 'logout') audit_log($u['username'], 'AUTO_REPORT_WA', 'Putuskan WhatsApp');
+
+    if ($c['waMode'] === 'relay') {
+        if ($c['tgToken'] === '') return ['success' => false, 'relay' => true, 'message' => 'Isi & simpan Token Bot Telegram dulu (relay memakai bot yang sama).'];
+        if ($aksi !== 'status') {
+            $e = ar_mb_send($c, ['a' => $aksi] + ($phone !== '' ? ['p' => $phone] : []));
+            if ($e !== null) return ['success' => false, 'relay' => true, 'message' => $e];
+        }
+        $mb = ar_mb_read($c);
+        if (!$mb) return ['success' => false, 'relay' => true, 'pending' => $aksi !== 'status',
+            'message' => 'Relay PC belum mengirim status. Pastikan tg_wa_relay.php berjalan di PC WA Gateway.'];
+        if (time() - $mb['t'] > AR_MB_HIDUP) return ['success' => false, 'relay' => true, 'pending' => $aksi !== 'status',
+            'message' => 'Relay PC tidak aktif (status terakhir ' . date('d/m H:i', $mb['t']) . '). Jalankan tg_wa_relay.php di PC WA Gateway.'];
+        return ['success' => true, 'relay' => true, 'pending' => $aksi !== 'status', 'age' => time() - $mb['t'], 'hasil' => $mb['hasil'], 'data' => $mb['data']];
+    }
+
+    if ($c['waKey'] === '') return ['success' => false, 'unreachable' => true, 'message' => 'Kunci WA Gateway belum diisi (bagian Cara meneruskan).'];
+    if ($aksi === 'pair') $r = ar_wa_call($c, 'POST', '/pair', ['phone' => $phone]);
+    elseif ($aksi === 'qr') $r = ar_wa_call($c, 'POST', '/qr', []);
+    elseif ($aksi === 'logout') $r = ar_wa_call($c, 'POST', '/logout', []);
+    else $r = ar_wa_call($c, 'GET', '/status', null, 10);
     if (empty($r['success']) && str_starts_with((string)($r['message'] ?? ''), 'WA Gateway tidak berjalan')) $r['unreachable'] = true;
     return $r;
 }
 
-/** Daftar grup WhatsApp dari gateway (mode langsung), untuk dipilih sebagai tujuan. */
+/** Nama Bot WA: langsung ke gateway, atau lewat relay PC. null = berhasil / sedang dikirim. */
+function ar_apply_bot_name(array $c): ?string {
+    $on = $c['botOn'] && $c['botName'] !== '';
+    if ($c['waMode'] === 'relay') {
+        if ($c['tgToken'] === '') return 'Token Bot Telegram belum diisi.';
+        return ar_mb_send($c, $on ? ['a' => 'name', 'n' => $c['botName']] : ['a' => 'name', 'n' => '']);
+    }
+    $r = ar_wa_call($c, 'POST', '/profile-name', $on ? ['name' => $c['botName']] : ['enabled' => false]);
+    return !empty($r['success']) ? null : (string)($r['message'] ?? 'gagal');
+}
+
+/** Daftar grup WhatsApp nomor bot, untuk dipilih sebagai tujuan. Mode relay: diminta ke relay PC. */
 function auto_report_groups(array $u): array {
     require_super($u);
     $c = auto_report_cfg();
-    if ($c['waKey'] === '') throw new RuntimeException('Isi & simpan kunci WA Gateway dulu (mode langsung). Pada mode relay, jalankan "php tg_wa_relay.php grup" di PC gateway.');
+    if ($c['waMode'] === 'relay') {
+        if ($c['tgToken'] === '') throw new RuntimeException('Isi & simpan Token Bot Telegram dulu.');
+        $mb = ar_mb_read($c);
+        if ($mb && $mb['groups'] && time() - $mb['t'] <= AR_MB_HIDUP) return $mb['groups'];
+        $e = ar_mb_send($c, ['a' => 'groups']);
+        if ($e !== null) throw new RuntimeException($e);
+        throw new RuntimeException('Daftar grup sedang diminta ke relay PC. Klik "Ambil daftar grup" lagi dalam ±10 detik.');
+    }
+    if ($c['waKey'] === '') throw new RuntimeException('Isi & simpan kunci WA Gateway dulu.');
     $r = ar_wa_call($c, 'GET', '/groups', null, 30);
     if (empty($r['success'])) throw new RuntimeException((string)($r['message'] ?? 'Gagal mengambil grup.'));
     return $r['data'] ?? [];

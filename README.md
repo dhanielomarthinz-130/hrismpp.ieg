@@ -73,7 +73,7 @@ Tim/role pengguna, area & PIC, checklist audit, dan aturan poin diatur di **Moni
 
 ### Auto Report Telegram → WhatsApp (khusus Super Admin)
 
-Menu **Super admin → Maintenance → tab Auto Report**: kartu **Akun Bot** (sama seperti IMS: Telegram token & Chat ID, WhatsApp nomor pengirim, Nama Bot, Kode Pairing / QR / Putuskan, CC Kirim Otomatis) dan kartu **Auto Report MPP**. Kode Pairing / QR / Putuskan hanya aktif bila HRIS menjangkau WA Gateway; di hosting nomor dikelola di IMS → Akun Bot. Report **Request MPP** dan **Realisasi (karyawan yang sudah hadir)** dikirim otomatis pada jam "Kirim request" / "Kirim realisasi" di Pengaturan → Shift. Pesan dikirim ke **Telegram dulu**, lalu pesan yang sama diteruskan ke **WhatsApp** (tag @nomor ikut). Gagal kirim dicoba ulang tiap menit sampai 60 menit setelah jam kirim; riwayat tampil di halaman yang sama.
+Menu **Super admin → Maintenance → tab Auto Report**: kartu **Akun Bot** (sama seperti IMS: Telegram token & Chat ID, WhatsApp nomor pengirim, Nama Bot, Kode Pairing / QR / Putuskan, CC Kirim Otomatis) dan kartu **Auto Report MPP**. Di mode relay, Kode Pairing / QR / Putuskan / Nama Bot / daftar grup dijalankan oleh relay PC: perintah & status (termasuk gambar QR) ditukar lewat akun bot Telegram (deskripsi singkat & daftar perintah bot berbahasa xh/zu), tidak tampil di grup. Report **Request MPP** dan **Realisasi (karyawan yang sudah hadir)** dikirim otomatis pada jam "Kirim request" / "Kirim realisasi" di Pengaturan → Shift. Pesan dikirim ke **Telegram dulu**, lalu pesan yang sama diteruskan ke **WhatsApp** (tag @nomor ikut). Gagal kirim dicoba ulang tiap menit sampai 60 menit setelah jam kirim; riwayat tampil di halaman yang sama.
 
 Dua cara meneruskan ke WhatsApp:
 

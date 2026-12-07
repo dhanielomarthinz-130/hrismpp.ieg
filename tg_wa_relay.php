@@ -7,6 +7,7 @@
  * getChat (token bot yang sama), meneruskan teksnya ke WA Gateway lokal, lalu menyunting pesan Telegram
  * dengan tanda "✅ Diteruskan ke WhatsApp" (atau "⚠️ Gagal ...") yang dibaca balik oleh HRIS.
  * Semua pengaturan (aktif, tujuan WA, jam kirim) tetap di HRIS → Auto Report (super admin).
+ * Tombol Kode Pairing / QR / Putuskan / Nama Bot di HRIS juga dijalankan oleh relay ini (lihat rl_mailbox).
  *
  * Pemakaian (PHP CLI, mis. C:\xampp\php\php.exe):
  *   php tg_wa_relay.php          jalan ±1 menit, cek tiap 5 detik (Task Scheduler tiap 1 menit)
@@ -129,6 +130,66 @@ function rl_tick(array $c): void {
     rl_save($st);
 }
 
+/*
+ * Kotak pesan dengan HRIS (hosting): perintah Kode Pairing / QR / Putuskan / Nama Bot / daftar grup
+ * dibaca dari deskripsi singkat bot (bahasa xh); status gateway, gambar QR & grup ditulis ke
+ * daftar perintah bot (bahasa zu). Tidak tampil di grup Telegram.
+ */
+const RL_MB_CMD = 'xh';
+const RL_MB_STAT = 'zu';
+
+function rl_mailbox(array $c, array &$mb): void {
+    // 1) Perintah dari HRIS
+    $r = rl_tg($c, 'getMyShortDescription', ['language_code' => RL_MB_CMD]);
+    $raw = (string)($r['result']['short_description'] ?? '');
+    $cmd = $raw !== '' ? json_decode($raw, true) : null;
+    if (is_array($cmd) && isset($cmd['id'], $cmd['a'])) {   // deskripsi biasa milik bot tidak disentuh
+        rl_tg($c, 'setMyShortDescription', ['short_description' => '', 'language_code' => RL_MB_CMD]);
+        if ($cmd['id'] !== ($mb['cmd'] ?? '') && time() - (int)($cmd['t'] ?? 0) < 180) {
+            $mb['cmd'] = (string)$cmd['id'];
+            $a = (string)($cmd['a'] ?? '');
+            if ($a === 'pair') $g = rl_gw($c, 'POST', '/pair', ['phone' => (string)($cmd['p'] ?? '')], 30);
+            elseif ($a === 'qr') $g = rl_gw($c, 'POST', '/qr', [], 30);
+            elseif ($a === 'logout') $g = rl_gw($c, 'POST', '/logout', [], 30);
+            elseif ($a === 'name') $g = ($cmd['n'] ?? '') !== '' ? rl_gw($c, 'POST', '/profile-name', ['name' => (string)$cmd['n']], 30)
+                : rl_gw($c, 'POST', '/profile-name', ['enabled' => false], 30);
+            elseif ($a === 'groups') {
+                $g = rl_gw($c, 'GET', '/groups', null, 30);
+                if (!empty($g['success'])) $mb['groups'] = $g['data'] ?? [];
+            } else $g = ['success' => false, 'message' => 'aksi tidak dikenal'];
+            $mb['hasil'] = $a . ': ' . (!empty($g['success']) ? 'OK' : (string)($g['message'] ?? 'gagal'));
+            rl_log('Perintah HRIS ' . $mb['hasil']);
+            $mb['sig'] = '';   // kirim status baru segera
+        }
+    }
+
+    // 2) Status gateway untuk HRIS (saat berubah, atau tiap 60 detik sebagai tanda relay hidup)
+    $g = rl_gw($c, 'GET', '/status', null, 10);
+    $d = !empty($g['success']) ? ($g['data'] ?? []) : [];
+    $st = $d ? ['st' => (string)($d['state'] ?? 'idle'), 'n' => $d['me']['name'] ?? null, 'p' => $d['me']['phone'] ?? null,
+        'pc' => $d['pairing_code'] ?? null, 'e' => $d['error'] ?? null]
+        : ['st' => 'off', 'e' => 'WA Gateway tidak berjalan di PC: ' . (string)($g['message'] ?? '?')];
+    $st = array_filter($st, fn($v) => $v !== null && $v !== '') + ['c' => $mb['cmd'] ?? '', 'r' => $mb['hasil'] ?? ''];
+    $qr = ($d['state'] ?? '') === 'qr' ? preg_replace('#^data:image/\w+;base64,#', '', (string)($d['qr'] ?? '')) : '';
+    $sig = md5(json_encode($st) . $qr . json_encode($mb['groups'] ?? []));
+    if ($sig === ($mb['sig'] ?? '') && time() - ($mb['at'] ?? 0) < 60) return;
+
+    $st['t'] = time();
+    foreach (['e', 'r', 'n'] as $k) {   // deskripsi perintah maks. 256 karakter
+        if (isset($st[$k]) && mb_strlen(json_encode($st, JSON_UNESCAPED_UNICODE)) > 256) $st[$k] = mb_substr((string)$st[$k], 0, 40);
+    }
+    $cmds = [['command' => 's0', 'description' => json_encode($st, JSON_UNESCAPED_UNICODE)]];
+    $chunks = $qr !== '' ? str_split($qr, 250) : [];
+    if (count($chunks) <= 90) foreach ($chunks as $i => $ch) $cmds[] = ['command' => sprintf('q%02d', $i), 'description' => $ch];
+    foreach (array_slice($mb['groups'] ?? [], 0, 99 - count($cmds)) as $i => $x) {
+        $cmds[] = ['command' => sprintf('g%02d', $i), 'description' => mb_substr($x['id'] . '|' . (int)($x['size'] ?? 0) . '|' . ($x['subject'] ?: '-'), 0, 256)];
+    }
+    $w = rl_tg($c, 'setMyCommands', ['commands' => $cmds, 'language_code' => RL_MB_STAT]);
+    if (empty($w['ok'])) { rl_log('Gagal kirim status ke HRIS: ' . ($w['description'] ?? '?')); return; }
+    $mb['sig'] = $sig;
+    $mb['at'] = time();
+}
+
 $c = rl_config();
 if (($argv[1] ?? '') === 'grup') {
     $g = rl_gw($c, 'GET', '/groups', null, 30);
@@ -141,7 +202,9 @@ $fp = fopen(RL_LOCK, 'c');
 if (!$fp || !flock($fp, LOCK_EX | LOCK_NB)) exit(0);   // relay lain masih berjalan
 $loop = ($argv[1] ?? '') === 'loop';
 $until = time() + 55;
+$mb = [];
 do {
     try { rl_tick($c); } catch (Throwable $e) { rl_log('Error: ' . $e->getMessage()); }
-    sleep(5);
+    try { rl_mailbox($c, $mb); } catch (Throwable $e) { rl_log('Error kotak pesan: ' . $e->getMessage()); }
+    sleep(4);
 } while ($loop || time() < $until);

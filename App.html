@@ -4058,7 +4058,7 @@
             '<div class="bot-panel"><div class="bot-panel-head"><span class="bot-panel-icon is-wa material-symbols-outlined">groups</span><b>Grup WhatsApp</b></div><div class="bot-panel-body">' +
             '<label class="bot-field"><span>Tujuan</span><textarea name="waTarget" id="arWaTarget" rows="3" class="bot-input mono" placeholder="120363xxxxxxxx@g.us&#10;081234567890">' + esc(d.waTarget) + '</textarea></label>' +
             '<div class="bot-btns" id="arGrpRow"><button type="button" class="btn sm" id="arGrp">' + ico('groups') + ' Ambil daftar grup</button></div><div id="arGrpList" class="bot-groups"></div>' +
-            '<p class="bot-info" id="arGrpHint">ID grup (…@g.us) atau nomor, satu per baris. Mode relay: lihat ID grup dengan <span class="mono">php tg_wa_relay.php grup</span> di PC gateway.</p></div></div>' +
+            '<p class="bot-info" id="arGrpHint">ID grup (…@g.us) atau nomor, satu per baris. Centang grup dari daftar untuk menambahkan.</p></div></div>' +
             '<div class="bot-panel"><div class="bot-panel-head"><span class="bot-panel-icon is-tg material-symbols-outlined">alt_route</span><b>Cara meneruskan</b></div><div class="bot-panel-body">' +
             '<label class="bot-field"><span>Mode</span><select name="waMode" id="arMode" class="bot-input">' +
             '<option value="relay"' + (d.waMode !== 'langsung' ? ' selected' : '') + '>Lewat relay Telegram (HRIS di hosting)</option>' +
@@ -4113,50 +4113,57 @@
         const syncMode = () => {
             const relay = $('#arMode').value === 'relay';
             $('#arRelayBox').classList.toggle('hidden', !relay);
-            $('#arGrpRow').classList.toggle('hidden', relay);
-            if (relay) $('#arGrpList').innerHTML = '';
         };
         $('#arMode').onchange = syncMode; syncMode();
 
-        // Status WhatsApp seperti Akun Bot IMS; di hosting gateway tidak terjangkau → dikelola di IMS
+        // Status WhatsApp seperti Akun Bot IMS; mode relay: perintah & status lewat relay PC (tg_wa_relay.php)
         const WA_STATE = {
             open: ['Terhubung', 'ok'], connecting: ['Menyambung...', ''], qr: ['Menunggu scan QR', 'warn'],
             pairing: ['Menunggu kode pairing', 'warn'], logged_out: ['Belum terhubung', ''], idle: ['Belum terhubung', '']
         };
-        let waTimer = null;
+        WA_STATE.off = ['Gateway mati', ''];
+        let waTimer = null, waUntil = 0, waHasil = null;
         const waRender = r => {
             const dd = r && r.success ? r.data : null, badge = $('#arWaState'), info = $('#arWaInfo');
             if (!badge) return null;
+            const relay = !!(r && r.relay);
             $('#arWaPairBox').classList.toggle('hidden', !(dd && dd.state === 'pairing' && dd.pairing_code));
             $('#arWaQrBox').classList.toggle('hidden', !(dd && dd.state === 'qr' && dd.qr));
             ['#arWaPair', '#arWaQr', '#arWaOut'].forEach(s => { $(s).disabled = !!(r && r.unreachable); });
+            // Hasil perintah terakhir dari relay PC (mis. nomor tidak valid)
+            if (relay && r.hasil && r.hasil !== waHasil) {
+                if (waHasil !== null && !/: OK$/.test(r.hasil)) toast('WhatsApp ' + r.hasil, 'err');
+                waHasil = r.hasil;
+            }
             if (!dd) {
-                badge.className = 'bot-state'; badge.textContent = r && r.unreachable ? 'Lewat relay PC' : 'Gateway mati';
-                info.textContent = r && r.unreachable
-                    ? 'HRIS tidak menjangkau WA Gateway. Hubungkan / putuskan nomor di IMS → Akun Bot; report tetap diteruskan oleh relay PC.'
-                    : ((r && r.message) || 'WA Gateway tidak berjalan.');
+                badge.className = 'bot-state'; badge.textContent = relay ? 'Relay PC mati' : 'Gateway mati';
+                info.textContent = (r && r.message) || 'WA Gateway tidak berjalan.';
                 return null;
             }
             const st = WA_STATE[dd.state] || [dd.state, ''];
             badge.className = 'bot-state ' + st[1]; badge.textContent = st[0];
             if (dd.state === 'pairing') $('#arWaCode').textContent = String(dd.pairing_code || '').replace(/(.{4})(?=.)/, '$1-');
             if (dd.state === 'qr') $('#arWaQrImg').src = dd.qr;
-            info.textContent = dd.state === 'open'
+            info.textContent = (dd.state === 'open'
                 ? 'Terhubung sebagai ' + (dd.me && dd.me.name ? dd.me.name + ' · ' : '') + '+' + ((dd.me && dd.me.phone) || '-') + '.'
-                : dd.error || (dd.state === 'connecting' ? 'Menyambung ke WhatsApp...' : 'Belum terhubung.');
+                : dd.error || (dd.state === 'connecting' ? 'Menyambung ke WhatsApp...' : 'Belum terhubung.')) + (relay ? ' (lewat relay PC)' : '');
             return dd;
         };
         const waLoad = async () => {
             clearTimeout(waTimer);
             let r; try { r = await call('autoReportWa', { aksi: 'status' }, { silent: true }); } catch (x) { r = { success: false, message: x.message }; }
             const dd = waRender(r);
-            // Selama menunggu scan / kode pairing, cek ulang tiap 3 detik selama tab masih terbuka
-            if (dd && ['connecting', 'qr', 'pairing'].indexOf(dd.state) >= 0) waTimer = setTimeout(() => { if ($('#arWaState')) waLoad(); }, 3000);
+            // Cek ulang tiap 3 detik selama menunggu scan / kode pairing, atau sesudah tombol ditekan (relay butuh beberapa detik)
+            const tunggu = dd && ['connecting', 'qr', 'pairing'].indexOf(dd.state) >= 0;
+            if ((tunggu || Date.now() < waUntil) && $('#arWaState')) waTimer = setTimeout(() => { if ($('#arWaState')) waLoad(); }, 3000);
         };
         const waDo = async (aksi, extra) => {
             try {
                 const r = await call('autoReportWa', Object.assign({ aksi: aksi }, extra || {}));
-                if (!r.success) toast(r.message || 'Gagal.', 'err');
+                if (r.relay) {
+                    waUntil = Date.now() + 60000;
+                    toast(r.success ? 'Perintah dikirim ke relay PC, tunggu beberapa detik…' : (r.message || 'Gagal.'), r.success ? 'ok' : 'err');
+                } else if (!r.success) toast(r.message || 'Gagal.', 'err');
                 waRender(r); waLoad();
             } catch (x) { fail(x); }
         };
