@@ -1,8 +1,17 @@
-name: Deploy ke InfinityFree
+name: Deploy pengalihan ke InfinityFree
+
+# HRIS sekarang berjalan di PC kantor lewat Cloudflare Tunnel: https://hrismpp-ieg.dnvi.site
+# Alamat lama hrismppieg.great-site.net (InfinityFree) hanya berisi pengalihan (301) ke alamat baru,
+# dari folder deploy/infinityfree-redirect. File aplikasi lama yang dulu di-upload workflow ini
+# otomatis dihapus dari InfinityFree oleh FTP-Deploy-Action (sinkron dengan state file).
+# Database MySQL di InfinityFree tidak tersentuh.
 
 on:
   push:
     branches: [main]
+    paths:
+      - 'deploy/infinityfree-redirect/**'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 concurrency:
@@ -16,27 +25,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Buat config.local.php dari secrets
-        env:
-          DB_HOST: ${{ secrets.DB_HOST }}
-          DB_NAME: ${{ secrets.DB_NAME }}
-          DB_USER: ${{ secrets.DB_USER }}
-          DB_PASS: ${{ secrets.DB_PASS }}
-        run: |
-          php -r '
-            $v = fn($k) => var_export((string) getenv($k), true);
-            $out  = "<?php\n// Dibuat otomatis oleh GitHub Actions — jangan di-commit.\n";
-            $out .= "define(\"DB_DRIVER\", \"mysql\");\n";
-            $out .= "define(\"DB_HOST\", " . $v("DB_HOST") . ");\n";
-            $out .= "define(\"DB_PORT\", \"3306\");\n";
-            $out .= "define(\"DB_NAME\", " . $v("DB_NAME") . ");\n";
-            $out .= "define(\"DB_USER\", " . $v("DB_USER") . ");\n";
-            $out .= "define(\"DB_PASS\", " . $v("DB_PASS") . ");\n";
-            file_put_contents("config.local.php", $out);
-          '
-          php -l config.local.php
-
-      - name: Upload via FTP
+      - name: Upload pengalihan via FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
@@ -44,17 +33,8 @@ jobs:
           password: ${{ secrets.FTP_PASSWORD }}
           port: 21
           protocol: ftp
+          local-dir: ./deploy/infinityfree-redirect/
           # Akun InfinityFree berisi banyak domain: tiap domain punya folder sendiri.
           # JANGAN ubah ke /htdocs/ — itu milik aplikasi lain.
           server-dir: /hrismppieg.great-site.net/htdocs/
           state-name: .ftp-deploy-hrismpp.json
-          exclude: |
-            **/.git*
-            **/.git*/**
-            .github/**
-            .backup-ui/**
-            database/**
-            README.md
-            database.sql
-            config.local.example.php
-            uploads/foto/**
