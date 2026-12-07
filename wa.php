@@ -132,7 +132,7 @@ function fill_template(string $tpl, array $data): string {
     }, $tpl);
 }
 
-function order_text(string $type, array $st, bool $display): string {
+function order_text(string $type, array $st, bool $display, ?string $tplOverride = null): string {
     $s = settings_();
     $useNum = !$display; // Saat dishare/dikirim ke WA, selalu pakai @nomor murni agar WA auto-tag dan munculkan nama di kontak penerima
 
@@ -261,6 +261,7 @@ function order_text(string $type, array $st, bool $display): string {
         $tpl = $s['wa_tpl_real'] ?? DEFAULT_TPL_REAL;
     }
 
+    if ($tplOverride !== null) $tpl = $tplOverride;
     return rtrim(fill_template($tpl, $d));
 }
 
@@ -957,7 +958,24 @@ function order_submit(array $p, array $currentUser): array {
 
     audit_log($currentUser['username'], "SUBMIT_$type", implode(',', $targetDates) . " $kode" . ($autoApprove ? ' (APPROVED OTOMATIS)' : ($type === 'REQ' ? ' (PENDING APPROVAL)' : '')));
 
-    return order_view_($tanggal, $kode, $currentUser);
+    // Kirim otomatis ke grup oleh bot (caption & tag dari Pengaturan → Kirim bot saat Submit Request MPP)
+    $bot = [];
+    if ($type === 'REQ' && function_exists('ar_submit_notify')) {
+        foreach ($targetDates as $dt) {
+            $r = $autoApprove ? ar_approve_notify($dt, $kode, 'Approval Otomatis', $currentUser['username']) : null;
+            $r ??= ar_submit_notify($dt, $kode, $currentUser['username']);
+            if ($r !== null) $bot[] = $r;
+        }
+    }
+
+    $view = order_view_($tanggal, $kode, $currentUser);
+    if ($bot) {
+        $view['botSend'] = [
+            'ok'     => !in_array(false, array_column($bot, 'ok'), true),
+            'detail' => implode("\n", array_column($bot, 'detail')),
+        ];
+    }
+    return $view;
 }
 
 function order_approve(array $p, array $currentUser): array {
@@ -1007,7 +1025,22 @@ function order_approve(array $p, array $currentUser): array {
 
     audit_log($currentUser['username'], 'APPROVE_REQ_OS', implode(',', $targetDates) . " $kode");
 
-    return order_view_($tanggal, $kode, $currentUser);
+    // Kirim ke grup oleh bot, tag semua anggota grup (Pengaturan → Kirim bot saat Request MPP di-Approve)
+    $bot = [];
+    if (function_exists('ar_approve_notify')) {
+        $nama = trim((string)($currentUser['nama'] ?? '')) ?: $currentUser['username'];
+        foreach ($targetDates as $dt) {
+            if ($r = ar_approve_notify($dt, $kode, $nama, $currentUser['username'])) $bot[] = $r;
+        }
+    }
+    $view = order_view_($tanggal, $kode, $currentUser);
+    if ($bot) {
+        $view['botSend'] = [
+            'ok'     => !in_array(false, array_column($bot, 'ok'), true),
+            'detail' => implode("\n", array_column($bot, 'detail')),
+        ];
+    }
+    return $view;
 }
 
 function order_reject(array $p, array $currentUser): array {

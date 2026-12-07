@@ -306,7 +306,9 @@ function set_absensi(array $p, array $currentUser): array {
         audit_log($currentUser['username'], 'ABSENSI_MASSAL', "$tanggal $kode " . count($items) . " operator");
     }
 
-    return ['saved' => $saved];
+    $out = ['saved' => $saved];
+    if (function_exists('ar_absen_notify') && ($bot = ar_absen_notify($tanggal, $kode, $currentUser))) $out['botSend'] = $bot;
+    return $out;
 }
 
 function add_to_shift(array $p, array $currentUser): bool {
@@ -546,11 +548,13 @@ function fill_vacant_slot(array $p, array $currentUser): array {
     });
 
     audit_log($currentUser['username'], 'ISI_VACANT_ABSENSI', "$tanggal $kode $vacId -> $targetOpId ($namaBaru)");
-    return [
+    $out = [
         'operatorId' => $targetOpId,
         'nama'       => $namaBaru,
         'bagian'     => $bagian
     ];
+    if (function_exists('ar_absen_notify') && ($bot = ar_absen_notify($tanggal, $kode, $currentUser))) $out['botSend'] = $bot;
+    return $out;
 }
 
 /**

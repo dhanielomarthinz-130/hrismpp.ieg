@@ -44,7 +44,7 @@ function rl_config(): array {
     $c = json_decode((string)file_get_contents(RL_CONFIG), true) ?: [];
     $c['gateway_url'] = rtrim((string)($c['gateway_url'] ?? '') ?: 'http://127.0.0.1:3311', '/');
     if (empty($c['gateway_key'])) {
-        $g = json_decode((string)@file_get_contents(__DIR__ . '/../packstock/config/wa_gateway.json'), true) ?: [];
+        $g = json_decode((string)@file_get_contents(__DIR__ . '/config/wa_gateway.json'), true) ?: [];
         $c['gateway_key'] = (string)($g['secret'] ?? '');
         if (!empty($g['port']) && empty(json_decode((string)file_get_contents(RL_CONFIG), true)['gateway_url'])) $c['gateway_url'] = 'http://127.0.0.1:' . (int)$g['port'];
     }

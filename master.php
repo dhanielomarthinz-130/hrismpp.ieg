@@ -719,7 +719,8 @@ function get_settings_admin(): array {
     $keys = [
         'app_nama', 'max_jam_minggu', 'min_istirahat', 'rotasi_anchor', 'rotasi_periode', 'batas_mode', 'pola6_half', 'order_employer',
         'wa_provider', 'wa_token', 'wa_target', 'wa_webhook_url', 'wa_tim', 'wa_judul', 'wa_pic', 'wa_mention',
-        'wa_tpl_req', 'wa_tpl_real', 'wa_ket_full', 'wa_ket_kurang', 'wa_vacant', 'wa_lampiran'
+        'wa_tpl_req', 'wa_tpl_real', 'wa_ket_full', 'wa_ket_kurang', 'wa_vacant', 'wa_lampiran',
+        'ar_submit_on', 'ar_tpl_submit', 'ar_abs_on', 'ar_tpl_abs', 'ar_approve_on', 'ar_tpl_approve'
     ];
     $out = [];
     foreach ($keys as $k) {
@@ -728,6 +729,12 @@ function get_settings_admin(): array {
     $out['wa_token'] = '';
     $out['wa_token_ada'] = !empty($s['wa_token']);
     $out['wa_auto'] = !empty($s['wa_auto']) && $s['wa_auto'] !== '0';
+    $out['ar_submit_on'] = ($s['ar_submit_on'] ?? '0') === '1';
+    if (trim((string)$out['ar_tpl_submit']) === '') $out['ar_tpl_submit'] = DEFAULT_TPL_SUBMIT;
+    $out['ar_abs_on'] = ($s['ar_abs_on'] ?? '0') === '1';
+    $out['ar_approve_on'] = ($s['ar_approve_on'] ?? '0') === '1';
+    if (trim((string)$out['ar_tpl_approve']) === '') $out['ar_tpl_approve'] = DEFAULT_TPL_APPROVE;
+    if (trim((string)$out['ar_tpl_abs']) === '') $out['ar_tpl_abs'] = $s['wa_tpl_real'] ?? DEFAULT_TPL_REAL;
 
     return [
         'settings' => $out,
@@ -740,7 +747,8 @@ function save_settings(array $p, array $currentUser): array {
     $keys = [
         'app_nama', 'max_jam_minggu', 'min_istirahat', 'rotasi_anchor', 'rotasi_periode', 'batas_mode', 'pola6_half', 'order_employer',
         'wa_provider', 'wa_token', 'wa_target', 'wa_webhook_url', 'wa_tim', 'wa_judul', 'wa_pic', 'wa_mention',
-        'wa_tpl_req', 'wa_tpl_real', 'wa_ket_full', 'wa_ket_kurang', 'wa_vacant', 'wa_lampiran'
+        'wa_tpl_req', 'wa_tpl_real', 'wa_ket_full', 'wa_ket_kurang', 'wa_vacant', 'wa_lampiran',
+        'ar_submit_on', 'ar_tpl_submit', 'ar_abs_on', 'ar_tpl_abs', 'ar_approve_on', 'ar_tpl_approve'
     ];
     $v = [];
     foreach ($keys as $k) {
@@ -749,6 +757,12 @@ function save_settings(array $p, array $currentUser): array {
         }
     }
     if (isset($v['wa_tpl_req']) && trim($v['wa_tpl_req']) === '') $v['wa_tpl_req'] = DEFAULT_TPL_REQ;
+    if (isset($v['ar_tpl_submit'])) $v['ar_tpl_submit'] = mb_substr(str_replace("\r", '', (string)$p['ar_tpl_submit']), 0, 4000);
+    if (isset($p['ar_tpl_submit'])) $v['ar_submit_on'] = !empty($p['ar_submit_on']) ? '1' : '0';
+    if (isset($v['ar_tpl_abs'])) $v['ar_tpl_abs'] = mb_substr(str_replace("\r", '', (string)$p['ar_tpl_abs']), 0, 4000);
+    if (isset($p['ar_tpl_abs'])) $v['ar_abs_on'] = !empty($p['ar_abs_on']) ? '1' : '0';
+    if (isset($v['ar_tpl_approve'])) $v['ar_tpl_approve'] = mb_substr(str_replace("\r", '', (string)$p['ar_tpl_approve']), 0, 4000);
+    if (isset($p['ar_tpl_approve'])) $v['ar_approve_on'] = !empty($p['ar_approve_on']) ? '1' : '0';
     if (isset($v['wa_tpl_real']) && trim($v['wa_tpl_real']) === '') $v['wa_tpl_real'] = DEFAULT_TPL_REAL;
     if (isset($v['wa_token']) && $v['wa_token'] === '') unset($v['wa_token']);
     if (!empty($p['hapus_token'])) $v['wa_token'] = '';

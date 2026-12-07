@@ -42,6 +42,11 @@ define('SESSION_LIFETIME', 43200);
 // Template WhatsApp Request MP bawaan
 define('DEFAULT_TPL_REQ', "Selamat {Salam} {pic} berikut kami informasikan terkait Request MP untuk {tim} {shift} Tanggal {d} {bulan}-{yyyy}. untuk jam kerjanya Mulai *{jam_kerja}*. dan berikut kami lampirkan request Namanya.\n\n{nama_tab}\n\nCc : {cc}");
 
+// Caption bawaan pesan bot saat Submit Request MPP (Pengaturan → Kirim bot saat Submit Request MPP)
+define('DEFAULT_TPL_SUBMIT', DEFAULT_TPL_REQ);
+// Caption bawaan pesan bot saat Request MPP di-Approve Supervisor (semua anggota grup di-tag)
+define('DEFAULT_TPL_APPROVE', "✅ *Request MP sudah di-Approve* oleh {approver}\n\n" . DEFAULT_TPL_REQ);
+
 // Template WhatsApp Realisasi Absensi bawaan
 define('DEFAULT_TPL_REAL', "Selamat {salam} bpk/ibu berikut :\nList absensi {judul} {shift_kecil} ({mulai}-{selesai})\nHari {hari} {dd} {bulan} {yyyy}\nRequest : {request} Mp\nHadir : {hadir} Mp\nKeterangan : {keterangan}\nBerikut nama- namanya : \n\n{nama}\n\n\nTerima kasih\n\n{mention}");
 

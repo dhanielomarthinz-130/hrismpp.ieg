@@ -1101,6 +1101,7 @@
                     nama: nama
                 });
                 toast('Slot Vacant diisi oleh ' + res.nama + ' & otomatis Clock-In!', 'ok');
+                if (res.botSend) toast('Bot grup: ' + (res.botSend.ok ? '' : 'GAGAL — ') + res.botSend.detail, res.botSend.ok ? 'ok' : 'warn');
                 await Promise.all([loadMaster(), loadAbs()]);
             } catch (e) {
                 btn.disabled = false;
@@ -1224,7 +1225,8 @@
         absQueue = {};
         const ctx = { tanggal: absData.tanggal, shift: absData.shift };
         try {
-            await call('setAbsensi', Object.assign({ items: items }, ctx), { silent: true });
+            const res = await call('setAbsensi', Object.assign({ items: items }, ctx), { silent: true });
+            if (res && res.botSend) toast('Bot grup: ' + (res.botSend.ok ? '' : 'GAGAL — ') + res.botSend.detail, res.botSend.ok ? 'ok' : 'warn');
             items.forEach(it => { const el = $('.att[data-id="' + it.operatorId + '"]'); if (el) el.classList.remove('saving'); });
         } catch (e) {
             fail(e);
@@ -2029,7 +2031,7 @@
                     b.disabled = true;
                     try {
                         const v = await call('orderApprove', { tanggal: dt, shift: sh, dates: [dt] });
-                        toast('Request OS (' + dt + ' · ' + shiftName(sh) + ') berhasil di-Approve! Data otomatis masuk ke Jadwal Employee & Absensi.', 'ok');
+                        toast('Request OS (' + dt + ' · ' + shiftName(sh) + ') berhasil di-Approve! Data otomatis masuk ke Jadwal Employee & Absensi.' + botMsg(v), botTone(v));
                         if (dt === OD.tanggal && sh === OD.kode) { OD = v; drawOrder(); }
                         else loadOrder();
                     } catch (e) { b.disabled = false; fail(e); }
@@ -2074,45 +2076,6 @@
                 '</div></div>';
         }
 
-        let tagBoxHtml = '';
-        const allTagged = [];
-        (OD.picList || []).forEach(m => allTagged.push(Object.assign({ role: 'PIC' }, m)));
-        (OD.ccList || []).forEach(m => allTagged.push(Object.assign({ role: 'CC' }, m)));
-
-        if (allTagged.length) {
-            tagBoxHtml = '<details class="more" style="margin-bottom:10px">' +
-                '<summary style="font-size:12.5px;display:flex;align-items:center;gap:6px"><span class="material-symbols-outlined" style="font-size:16px;color:var(--primary)">verified_user</span>Daftar Kontak Tag WhatsApp (' + allTagged.length + ')</summary>' +
-                '<div class="wa-tag-box" style="margin-top:6px;margin-bottom:0">' +
-                '<div class="wa-tag-list">' +
-                allTagged.map(m => {
-                    const hasNum = !!m.nomor;
-                    return '<div class="wa-tag-row">' +
-                        '<div class="wa-tag-avatar ' + (/^[a-z]+$/i.test(m.role) ? m.role.toLowerCase() : '') + '">' + esc(m.role) + '</div>' +
-                        '<div class="wa-tag-info" style="flex:1;min-width:0">' +
-                        '<div class="wa-tag-nama">' + (m.sapaan ? esc(m.sapaan) + ' ' : '') + '<b>' + esc(m.nama) + '</b></div>' +
-                        '</div>' +
-                        (hasNum
-                            ? '<span class="chip xs ok">+' + esc(m.nomor) + '</span>'
-                            : '<span class="chip xs warn">Tanpa No HP</span>') +
-                        '</div>';
-                }).join('') +
-                '</div></div></details>';
-        }
-
-        const previewCardHtml = '<div class="wa-preview-card">' +
-            '<div class="wa-preview-head">' +
-            '<div class="wa-preview-title">' +
-            '<span class="material-symbols-outlined" style="font-size:18px;color:#25D366">chat</span>' +
-            '<b>Pratinjau WhatsApp</b>' +
-            '</div>' +
-            '<div class="seg sm">' +
-            '<button type="button" class="btn sm' + (odPreviewMode === 'NUM' ? ' on active' : '') + '" id="odPrevNum">@Nomor</button>' +
-            '<button type="button" class="btn sm' + (odPreviewMode === 'NAME' ? ' on active' : '') + '" id="odPrevName">@Nama</button>' +
-            '</div>' +
-            '</div>' +
-            '<div class="wa-wrap"><div class="wa-bubble" id="odBubble"></div></div>' +
-            '</div>';
-
         $('#odRight').innerHTML =
             approvalBannerHtml +
             spvActionHtml +
@@ -2130,12 +2093,8 @@
             '</div>' +
             (isReq ? '<span class="chip sm ghost">Shift ' + esc(OD.kode) + '</span>' : '') +
             '</div>' +
-            previewCardHtml +
-            tagBoxHtml +
             '<div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">' +
-            (odEditable() ? '<button class="btn primary" id="odSubmit"><span class="material-symbols-outlined">send</span> ' + (isReq ? 'Submit ke Supervisor (Approval)' : 'Submit Realisasi') + '</button><button class="btn btn-wa" id="odSend">' + (manual ? '<span class="material-symbols-outlined">share</span> Share WhatsApp' : '<span class="material-symbols-outlined">send</span> Kirim WA') + '</button>' : '') +
-            '<button class="btn" id="odCopy"><span class="material-symbols-outlined">content_copy</span> Salin</button>' +
-            (isReq ? '<button class="btn ghost" id="odImg"><span class="material-symbols-outlined">image</span> Gambar</button>' : '') +
+            (odEditable() ? '<button class="btn primary" id="odSubmit"><span class="material-symbols-outlined">send</span> ' + (isReq ? 'Submit ke Supervisor (Approval)' : 'Submit Realisasi') + '</button>' : '') +
             '</div>';
 
         drawOrderList();
@@ -2205,7 +2164,7 @@
             OD.req.forEach(x => { if (x.jam === j) x.jam = OD.defJam; });
             markOrder(); drawOrder();
         });
-        $('#odCopy').onclick = async () => { await flushOrder(); toast(await copyText(shareText()) ? 'Teks disalin — tempel di grup WA.' : 'Gagal menyalin.', 'ok'); };
+        if ($('#odCopy')) $('#odCopy').onclick = async () => { await flushOrder(); toast(await copyText(shareText()) ? 'Teks disalin — tempel di grup WA.' : 'Gagal menyalin.', 'ok'); };
         if ($('#odImg')) $('#odImg').onclick = async () => { await flushOrder(); downloadRekap({ jenis: 'GAMBAR', from: OD.tanggal, to: OD.tanggal }); };
         if ($('#odSend')) $('#odSend').onclick = sendOrder;
         if ($('#odSubmit')) $('#odSubmit').onclick = submitOrder;
@@ -2567,9 +2526,11 @@
                 odSelectedDates = [OD.tanggal]; odQ = '';
             }
             drawOrder();
-            toast(v.approvalStatus === 'APPROVED'
+            toast((v.approvalStatus === 'APPROVED'
                 ? 'Request OS disubmit & otomatis Approved — langsung masuk Jadwal Employee & Absensi.'
-                : 'Request OS berhasil dikirim ke Supervisor untuk di-Approve!', 'ok');
+                : 'Request OS berhasil dikirim ke Supervisor untuk di-Approve!') +
+                (v.botSend ? '\nBot grup: ' + (v.botSend.ok ? '' : 'GAGAL — ') + v.botSend.detail : ''),
+                v.botSend && !v.botSend.ok ? 'warn' : 'ok');
         } catch (e) { fail(e); }
     }
 
@@ -2585,6 +2546,10 @@
         }
     };
 
+    // Hasil kirim bot ke grup (Submit / Approve) untuk ditambahkan ke toast
+    const botMsg = v => v && v.botSend ? '\nBot grup: ' + (v.botSend.ok ? '' : 'GAGAL — ') + v.botSend.detail : '';
+    const botTone = v => v && v.botSend && !v.botSend.ok ? 'warn' : 'ok';
+
     async function approveOrder() {
         clearTimeout(odTimer); odDirty = false;
         const btn = $('#odApprove');
@@ -2592,7 +2557,7 @@
         try {
             const v = await call('orderApprove', orderPayload());
             OD = v; drawOrder();
-            toast('Request OS berhasil di-Approve! Data otomatis masuk ke Jadwal Employee & Absensi Shift.', 'ok');
+            toast('Request OS berhasil di-Approve! Data otomatis masuk ke Jadwal Employee & Absensi Shift.' + botMsg(v), botTone(v));
         } catch (e) {
             if (btn) btn.disabled = false;
             fail(e);
@@ -3493,6 +3458,21 @@
             '<div class="field"><span>CC (di-tag di semua pesan)</span><div class="ppl" id="pplCc"></div><button type="button" class="btn sm" id="ccAdd" style="margin-top:6px;align-self:flex-start"><span class="material-symbols-outlined">person_add</span> Tambah CC</button><input type="hidden" name="wa_mention">' +
             '<small>Isi No WA agar benar-benar ter-tag (memberi notifikasi). Tanpa nomor, nama hanya tampil sebagai teks @Nama.</small></div>' +
             '<label class="field"><span>Lampiran pesan request</span><select name="wa_lampiran">' + [['GAMBAR', 'Gambar tabel rekap (seperti contoh)'], ['EXCEL', 'File Excel rekap'], ['TIDAK', 'Tanpa lampiran']].map(o => '<option value="' + o[0] + '"' + (String(s.wa_lampiran).toUpperCase() === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select><small>Lampiran lewat Fonnte butuh paket yang mendukung file.</small></label>' +
+            '<div class="field" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px">' +
+            '<label class="check"><input type="checkbox" name="ar_submit_on" value="1"' + (s.ar_submit_on ? ' checked' : '') + '> <b>Kirim bot ke grup saat Submit Request MPP</b></label>' +
+            '<small>Dikirim lewat Akun Bot (Maintenance → Auto Report): Telegram lalu grup WhatsApp tujuan. Semua kontak bernomor (PIC, CC, mention divisi, CC Kirim Otomatis) ikut di-tag.</small>' +
+            '<label class="field" style="margin:8px 0 0"><span>Caption pesan bot saat Submit Request MPP</span><textarea name="ar_tpl_submit" class="mono" style="min-height:170px">' + esc(s.ar_tpl_submit) + '</textarea>' +
+            '<small>Placeholder sama dengan template di bawah: {Salam} {pic} {cc} {mention} {tim} {shift} {hari} {d} {bulan} {yyyy} {jam_kerja} {request} {nama} {nama_tab}. Kontak yang tidak disebut di caption tetap di-tag di baris CC paling bawah. Kosongkan untuk kembali ke bawaan.</small></label></div>' +
+            '<div class="field" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px">' +
+            '<label class="check"><input type="checkbox" name="ar_approve_on" value="1"' + (s.ar_approve_on ? ' checked' : '') + '> <b>Kirim bot ke grup saat Request MPP di-Approve Supervisor (tag semua)</b></label>' +
+            '<small>Setelah Supervisor meng-Approve (atau approval otomatis), pesan dikirim ke grup WhatsApp tujuan dan <b>semua anggota grup di-tag</b> (mendapat notifikasi), ditambah kontak PIC/CC.</small>' +
+            '<label class="field" style="margin:8px 0 0"><span>Caption pesan bot saat Request MPP di-Approve</span><textarea name="ar_tpl_approve" class="mono" style="min-height:190px">' + esc(s.ar_tpl_approve) + '</textarea>' +
+            '<small>Placeholder sama dengan caption Submit, ditambah {approver} = nama yang meng-Approve. Kosongkan untuk kembali ke bawaan.</small></label></div>' +
+            '<div class="field" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px">' +
+            '<label class="check"><input type="checkbox" name="ar_abs_on" value="1"' + (s.ar_abs_on ? ' checked' : '') + '> <b>Kirim bot ke grup saat Absensi Shift terisi semua</b></label>' +
+            '<small>Begitu semua karyawan yang terjadwal di shift itu (selain slot VACANT) sudah diberi status, realisasi dikirim otomatis satu kali per tanggal &amp; shift, dengan tag kontak yang sama.</small>' +
+            '<label class="field" style="margin:8px 0 0"><span>Caption pesan bot saat Absensi Shift terisi semua</span><textarea name="ar_tpl_abs" class="mono" style="min-height:220px">' + esc(s.ar_tpl_abs) + '</textarea>' +
+            '<small>Placeholder realisasi: {salam} {judul} {shift_kecil} {mulai} {selesai} {hari} {dd} {bulan} {yyyy} {request} {hadir} {keterangan} {selisih} {nama} {mention}. Kosongkan untuk memakai Template Realisasi.</small></label></div>' +
             '<details class="more"><summary>Template pesan (lanjutan)</summary>' +
             '<label class="field" style="margin-top:8px"><span>Template Request MP</span><textarea name="wa_tpl_req" class="mono" style="min-height:170px">' + esc(s.wa_tpl_req) + '</textarea></label>' +
             '<label class="field"><span>Template Realisasi</span><textarea name="wa_tpl_real" class="mono" style="min-height:280px">' + esc(s.wa_tpl_real) + '</textarea>' +
@@ -3802,8 +3782,8 @@
             const [dt, sh] = b.dataset.raApprove.split('|');
             b.disabled = true;
             try {
-                await call('orderApprove', { tanggal: dt, shift: sh, dates: [dt] });
-                toast('Request OS (' + dt + ' · ' + shiftName(sh) + ') berhasil di-Approve! Data otomatis masuk ke Jadwal Employee & Absensi.', 'ok');
+                const v = await call('orderApprove', { tanggal: dt, shift: sh, dates: [dt] });
+                toast('Request OS (' + dt + ' · ' + shiftName(sh) + ') berhasil di-Approve! Data otomatis masuk ke Jadwal Employee & Absensi.' + botMsg(v), botTone(v));
                 loadReqApprovalList();
             } catch (e) { b.disabled = false; fail(e); }
         });
@@ -4066,7 +4046,7 @@
             '<p class="bot-info" id="arRelayBox">Report disematkan (pin) di Chat ID <b>pertama</b>, lalu <span class="mono">tg_wa_relay.php</span> di PC WA Gateway meneruskannya ke WhatsApp dan menandai pesan dengan ✅. Bot harus admin grup Telegram dengan izin <b>Sematkan pesan</b>.</p>' +
             '<div class="bot-grid2"><label class="bot-field"><span>URL WA Gateway</span><input name="waUrl" class="bot-input mono" value="' + esc(d.waUrl) + '"></label>' +
             '<label class="bot-field"><span>Kunci gateway</span><input type="password" name="waKey" class="bot-input mono" placeholder="' + (d.waKeyAda ? esc(d.waKey) + ' — isi untuk mengganti' : 'X-Gateway-Key') + '"></label></div>' +
-            (d.waKeyLokal ? '<label class="check small"><input type="checkbox" name="waKeyLokal"' + (d.waKeyAda ? '' : ' checked') + '> Pakai WA Gateway IMS di PC ini (kunci &amp; port otomatis)</label>' : '') +
+            (d.waKeyLokal ? '<label class="check small"><input type="checkbox" name="waKeyLokal"' + (d.waKeyAda ? '' : ' checked') + '> Pakai WA Gateway HRIS di PC ini (kunci &amp; port otomatis)</label>' : '') +
             '</div></div></div>' +
             '<div class="bot-schedule"><b class="small">Kirim sekarang</b>' +
             '<label class="bot-field"><span>Tanggal</span><input type="date" id="arTgl" class="bot-input" value="' + esc(cur.tanggal || S.master.today) + '"></label>' +
@@ -4087,7 +4067,7 @@
                 d.log.map(r => {
                     const st = ST[r.status] || ['', r.status];
                     return '<tr><td class="mono small">' + esc(r.updated_at || r.waktu) + '</td><td>' + esc(fmtShort(r.tanggal)) + '</td><td>' + esc(shiftName(r.shift)) + '</td>' +
-                        '<td>' + (r.tipe === 'REQ' ? 'Request' : 'Realisasi') + '</td><td><span class="chip xs ' + st[0] + '">' + st[1] + '</span></td>' +
+                        '<td>' + (r.tipe === 'REQ' ? 'Request' : (r.tipe === 'ABS' ? 'Absensi lengkap' : 'Realisasi')) + '</td><td><span class="chip xs ' + st[0] + '">' + st[1] + '</span></td>' +
                         '<td class="small">' + (r.tg_at ? esc(r.tg_at.slice(11, 16)) : '—') + '</td><td class="small">' + (r.wa_at ? esc(r.wa_at.slice(11, 16)) : '—') + '</td>' +
                         '<td class="small">' + esc(r.detail || '') + (r.via ? ' <span class="muted">(' + esc(r.via) + ', ' + esc(r.percobaan) + 'x)</span>' : '') + '</td></tr>';
                 }).join('') + '</tbody></table></div>' : '<div class="empty">Belum ada report terkirim.</div>') + '</div></section>';
@@ -4174,7 +4154,7 @@
         };
         $('#arWaQr').onclick = () => waDo('qr');
         $('#arWaOut').onclick = async () => {
-            if (!await confirmBox('Putuskan WhatsApp?', 'Sesi nomor pengirim dihapus dari PC gateway (juga dipakai IMS). Untuk mengirim lagi harus dihubungkan ulang.', 'Putuskan', 'danger')) return;
+            if (!await confirmBox('Putuskan WhatsApp?', 'Sesi nomor bot HRIS dihapus dari WA Gateway HRIS (bot IMS tidak terpengaruh). Untuk mengirim lagi harus dihubungkan ulang.', 'Putuskan', 'danger')) return;
             waDo('logout');
         };
         waLoad();

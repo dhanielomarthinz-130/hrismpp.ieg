@@ -44,6 +44,16 @@ function require_admin(array $user): void {
     }
 }
 
+/**
+ * IP pengunjung. Lewat Cloudflare Tunnel semua permintaan datang dari 127.0.0.1, jadi IP asli diambil dari
+ * header CF-Connecting-IP; header itu hanya dipercaya pada vhost tunnel (SetEnv IEG_PUBLIC_EDGE 1).
+ */
+function client_ip(): string {
+    $cf = (string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? '');
+    if (!empty($_SERVER['IEG_PUBLIC_EDGE']) && filter_var($cf, FILTER_VALIDATE_IP)) return $cf;
+    return (string)($_SERVER['REMOTE_ADDR'] ?? 'cli');
+}
+
 function require_super(array $user): void {
     if (!is_super($user)) {
         throw new RuntimeException('Akses ditolak.');
@@ -187,7 +197,7 @@ function login(string $username, string $password, string $app = 'hris'): array 
         throw new RuntimeException('Username atau password salah.');
     }
 
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'cli');
+    $ip = client_ip();
     login_throttle_check_($username, $ip);
 
     $row = db_row("SELECT * FROM users WHERE LOWER(username) = ?", [$username]);

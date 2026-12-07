@@ -20,3 +20,9 @@ uploads/foto/*
 # Kunci proses Auto Report
 database/*.lock
 database/*.json
+
+# WA Gateway HRIS: sesi WhatsApp, kunci gateway & log (dibuat di PC, jangan di-commit)
+wa-gateway/auth/
+wa-gateway/node_modules
+wa-gateway/gateway.log
+config/

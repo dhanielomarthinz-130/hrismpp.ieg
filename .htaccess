@@ -25,7 +25,7 @@ Options -Indexes
     RewriteRule ^(.*)$ - [E=BASE:%1]
 
     # 0. Blokir folder database, backup & git
-    RewriteRule ^(database|\.backup-ui|\.git)(/|$) - [F,L]
+    RewriteRule ^(database|deploy|config|wa-gateway|\.backup-ui|\.git)(/|$) - [F,L]
 
     # 1. index.php / Index.html dibuka langsung -> URL bersih /
     RewriteCond %{THE_REQUEST} \s/+(?:[^\s?]*/)?(?:index\.php|Index\.html)[\s?] [NC]

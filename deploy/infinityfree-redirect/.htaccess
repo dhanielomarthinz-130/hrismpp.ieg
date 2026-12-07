@@ -1,0 +1,11 @@
+# Alamat lama (hrismppieg.great-site.net, InfinityFree) -> alamat baru (Cloudflare Tunnel ke PC kantor).
+# Upload isi folder ini ke htdocs/ InfinityFree, menggantikan file aplikasi lama.
+# Path & query ikut dibawa, jadi link lama tetap jalan, termasuk QR area 6S yang sudah dicetak
+# (mis. /6s?area=A01 -> https://hrismpp-ieg.dnvi.site/6s?area=A01).
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(.*)$ https://hrismpp-ieg.dnvi.site/$1 [R=301,L,NE]
+</IfModule>

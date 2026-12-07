@@ -8,8 +8,10 @@ require_once __DIR__ . '/db.php';
 
 $remote = $_SERVER['REMOTE_ADDR'] ?? '';
 // Lokal hanya bila langsung dari komputer server (bukan diteruskan proxy)
+// Lewat Cloudflare Tunnel pengunjung internet juga tampak 127.0.0.1: tolak bila ada tanda tunnel / proxy
 $isLocal = in_array($remote, ['127.0.0.1', '::1'], true)
-    && empty($_SERVER['HTTP_X_FORWARDED_FOR']) && empty($_SERVER['HTTP_X_REAL_IP']);
+    && empty($_SERVER['HTTP_X_FORWARDED_FOR']) && empty($_SERVER['HTTP_X_REAL_IP'])
+    && empty($_SERVER['HTTP_CF_CONNECTING_IP']) && empty($_SERVER['HTTP_CF_RAY']) && empty($_SERVER['IEG_PUBLIC_EDGE']);
 
 $msg = '';
 $err = '';
