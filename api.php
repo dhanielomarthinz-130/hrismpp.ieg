@@ -192,6 +192,7 @@ try {
         'autoReportTes'   => fn() => auto_report_test($user),
         'autoReportGrup'  => fn() => auto_report_groups($user),
         'autoReportCek'   => fn() => auto_report_refresh($user),
+        'autoReportWa'    => fn() => auto_report_wa($payload, $user),
         'waAuto'          => function () use ($payload, $user) {
             require_admin($user);
             set_settings(['wa_auto' => !empty($payload['aktif']) ? '1' : '0']);

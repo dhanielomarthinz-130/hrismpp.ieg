@@ -46,13 +46,21 @@ function auto_report_cfg(): array {
         'aktif'    => ($s['ar_aktif'] ?? '0') === '1',
         'req'      => ($s['ar_req'] ?? '1') === '1',
         'real'     => ($s['ar_real'] ?? '1') === '1',
+        'tgAktif'  => ($s['ar_tg_aktif'] ?? '1') === '1',
         'tgToken'  => trim((string)($s['ar_tg_token'] ?? '')),
-        'tgChats'  => ar_lines($s['ar_tg_chat'] ?? ''),
+        'tgChatAll' => ar_lines($s['ar_tg_chat'] ?? ''),
+        // Chat tujuan yang dipakai kirim: kosong bila Telegram dimatikan
+        'tgChats'  => ($s['ar_tg_aktif'] ?? '1') === '1' ? ar_lines($s['ar_tg_chat'] ?? '') : [],
         'waAktif'  => ($s['ar_wa_aktif'] ?? '1') === '1',
         'waMode'   => ($s['ar_wa_mode'] ?? 'relay') === 'langsung' ? 'langsung' : 'relay',
         'waUrl'    => rtrim(trim((string)($s['ar_wa_url'] ?? '')) ?: AR_GATEWAY_DEFAULT, '/'),
         'waKey'    => trim((string)($s['ar_wa_key'] ?? '')),
         'waTarget' => ar_lines($s['ar_wa_target'] ?? ''),
+        'waPhone'  => trim((string)($s['ar_wa_phone'] ?? '')),
+        'waCc'     => array_values(array_filter(array_map('norm_hp', ar_lines($s['ar_wa_cc'] ?? '')), fn($n) => strlen($n) >= 10)),
+        'waCcRaw'  => ar_lines($s['ar_wa_cc'] ?? ''),
+        'botName'  => trim((string)($s['ar_wa_bot_name'] ?? '')),
+        'botOn'    => ($s['ar_wa_bot_on'] ?? '0') === '1',
         'pins'     => json_decode((string)($s['ar_tg_pins'] ?? ''), true) ?: [],
         'cronAt'   => (int)($s['ar_cron_at'] ?? 0),
         'tickAt'   => (int)($s['ar_tick_at'] ?? 0),
@@ -76,9 +84,14 @@ function auto_report_get(array $u): array {
         'aktif'      => $c['aktif'],
         'req'        => $c['req'],
         'real'       => $c['real'],
-        'tgToken'    => ar_mask($c['tgToken']),
+        'tgAktif'    => $c['tgAktif'],
+        'tgToken'    => $c['tgToken'],
         'tgTokenAda' => $c['tgToken'] !== '',
-        'tgChat'     => implode("\n", $c['tgChats']),
+        'tgChat'     => implode("\n", $c['tgChatAll']),
+        'waPhone'    => $c['waPhone'],
+        'waCc'       => implode("\n", $c['waCcRaw']),
+        'botName'    => $c['botName'],
+        'botOn'      => $c['botOn'],
         'waAktif'    => $c['waAktif'],
         'waMode'     => $c['waMode'],
         'waUrl'      => $c['waUrl'],
@@ -104,12 +117,18 @@ function auto_report_save(array $p, array $u): array {
         'ar_wa_mode'   => ($p['waMode'] ?? 'relay') === 'langsung' ? 'langsung' : 'relay',
         'ar_tg_chat'   => mb_substr(trim((string)($p['tgChat'] ?? '')), 0, 1000),
         'ar_wa_target' => mb_substr(trim((string)($p['waTarget'] ?? '')), 0, 2000),
+        'ar_tg_aktif'  => !empty($p['tgAktif']) ? '1' : '0',
+        'ar_wa_phone'  => mb_substr(preg_replace('/[^\d+]/', '', (string)($p['waPhone'] ?? '')), 0, 20),
+        'ar_wa_cc'     => mb_substr(trim((string)($p['waCc'] ?? '')), 0, 1000),
+        'ar_wa_bot_name' => mb_substr(trim((string)($p['botName'] ?? '')), 0, 25),
+        'ar_wa_bot_on' => !empty($p['botOn']) ? '1' : '0',
     ];
+    $old = auto_report_cfg();
     $url = trim((string)($p['waUrl'] ?? ''));
     if ($url !== '' && !preg_match('#^https?://[^\s]+$#i', $url)) throw new InvalidArgumentException('URL WA Gateway tidak valid.');
     $v['ar_wa_url'] = $url;
     $tok = trim((string)($p['tgToken'] ?? ''));
-    if ($tok !== '') {
+    if ($tok !== '' && $tok !== $old['tgToken']) {
         if (!preg_match('/^\d{5,}:[A-Za-z0-9_-]{20,}$/', $tok)) throw new InvalidArgumentException('Format Token Bot Telegram tidak valid (contoh 123456789:AAH...).');
         $v['ar_tg_token'] = $tok;
     }
@@ -124,14 +143,28 @@ function auto_report_save(array $p, array $u): array {
     foreach (ar_lines($v['ar_tg_chat']) as $c) {
         if (!preg_match('/^(-?\d{5,}|@[A-Za-z0-9_]{5,})$/', $c)) throw new InvalidArgumentException("Chat ID Telegram \"$c\" tidak valid.");
     }
+    if ($tok === '' && isset($p['tgToken'])) $v['ar_tg_token'] = '';   // kolom token dikosongkan = hapus
     if ($v['ar_aktif'] === '1') {
-        $tokAda = $tok !== '' || auto_report_cfg()['tgToken'] !== '';
-        if (!$tokAda || !ar_lines($v['ar_tg_chat'])) throw new InvalidArgumentException('Isi Token Bot & Chat ID Telegram sebelum mengaktifkan Auto Report.');
-        if ($v['ar_wa_aktif'] === '1' && !ar_lines($v['ar_wa_target'])) throw new InvalidArgumentException('Isi tujuan WhatsApp (ID grup atau nomor), atau matikan terusan WhatsApp.');
+        $tgOn = $v['ar_tg_aktif'] === '1';
+        $tokAda = ($v['ar_tg_token'] ?? $old['tgToken']) !== '';
+        if ($tgOn && (!$tokAda || !ar_lines($v['ar_tg_chat']))) throw new InvalidArgumentException('Isi Token Bot & Chat ID Telegram, atau matikan Telegram.');
+        if (!$tgOn && $v['ar_wa_aktif'] !== '1') throw new InvalidArgumentException('Telegram & WhatsApp dua-duanya nonaktif.');
+        if (!$tgOn && $v['ar_wa_mode'] === 'relay' && $v['ar_wa_aktif'] === '1') throw new InvalidArgumentException('Mode relay meneruskan dari Telegram: aktifkan Telegram, atau pilih mode Langsung.');
+        if ($v['ar_wa_aktif'] === '1' && !ar_lines($v['ar_wa_target'])) throw new InvalidArgumentException('Isi Grup / tujuan WhatsApp, atau matikan WhatsApp.');
     }
     set_settings($v);
-    audit_log($u['username'], 'AUTO_REPORT', ($v['ar_aktif'] === '1' ? 'Aktif' : 'Nonaktif') . ' · WA ' . ($v['ar_wa_aktif'] === '1' ? $v['ar_wa_mode'] : 'off'));
-    return auto_report_get($u);
+    // Nama Bot WA: dipasang di WA Gateway (berlaku untuk nomor bot yang sama dengan IMS)
+    $note = '';
+    $botChanged = $v['ar_wa_bot_on'] !== ($old['botOn'] ? '1' : '0') || ($v['ar_wa_bot_on'] === '1' && $v['ar_wa_bot_name'] !== $old['botName']);
+    if ($botChanged) {
+        $c = auto_report_cfg();
+        $r = $c['botOn'] && $c['botName'] !== ''
+            ? ar_wa_call($c, 'POST', '/profile-name', ['name' => $c['botName']])
+            : ar_wa_call($c, 'POST', '/profile-name', ['enabled' => false]);
+        if (empty($r['success'])) $note = 'Nama Bot belum terpasang: ' . (string)($r['message'] ?? 'gagal') . ' Atur Nama Bot di IMS → Akun Bot bila HRIS di hosting.';
+    }
+    audit_log($u['username'], 'AUTO_REPORT', ($v['ar_aktif'] === '1' ? 'Aktif' : 'Nonaktif') . ' · TG ' . ($v['ar_tg_aktif'] === '1' ? 'on' : 'off') . ' · WA ' . ($v['ar_wa_aktif'] === '1' ? $v['ar_wa_mode'] : 'off'));
+    return auto_report_get($u) + ['note' => $note];
 }
 
 /** Kunci gateway packstock di PC yang sama (bila ada), agar tidak perlu disalin manual. */
@@ -227,13 +260,21 @@ function ar_wa_send(array $c, string $target, string $text, array $mentions): ?s
 /* ------------------------------ isi report ------------------------------ */
 
 /** Teks tampil (nama), teks WhatsApp (@nomor agar ter-tag) & nomor yang di-tag; null bila belum ada data. */
-function ar_build(string $tanggal, string $kode, string $tipe): ?array {
+function ar_build(string $tanggal, string $kode, string $tipe, array $cc = []): ?array {
     $st = order_state_($tanggal, $kode);
     if ($tipe === 'REQ' && !$st['req'] && (int)$st['request'] <= 0) return null;
     if ($tipe === 'REAL' && !$st['realIds'] && (int)$st['request'] <= 0) return null;
     $wa = order_text($tipe, $st, false);
+    $tampil = order_text($tipe, $st, true);
+    // CC Kirim Otomatis (kartu Akun Bot): nomor yang belum di-tag ditambahkan di baris terakhir
     preg_match_all('/@(\d{10,15})\b/', $wa, $m);
-    return ['tampil' => order_text($tipe, $st, true), 'wa' => $wa, 'mentions' => array_values(array_unique($m[1]))];
+    $extra = array_values(array_diff(array_unique($cc), $m[1]));
+    if ($extra) {
+        $line = "\n\nCC @" . implode(' @', $extra);
+        $wa .= $line;
+        $tampil .= $line;
+    }
+    return ['tampil' => $tampil, 'wa' => $wa, 'mentions' => array_values(array_unique(array_merge($m[1], $extra)))];
 }
 
 /* ------------------------------ pengiriman ------------------------------ */
@@ -282,14 +323,17 @@ function ar_process(array $c, string $tanggal, string $kode, string $tipe, strin
     $relay = $c['waAktif'] && $c['waMode'] === 'relay';
     $sent = false;
 
-    $msg = ar_build($tanggal, $kode, $tipe);
+    $msg = ar_build($tanggal, $kode, $tipe, $c['waAktif'] ? $c['waCc'] : []);
     $errors = [];
     if ($msg === null) {
         $data['status'] = 'KOSONG';
         $data['detail'] = $tipe === 'REQ' ? 'Belum ada Request MPP untuk shift ini.' : 'Belum ada karyawan yang hadir / request untuk shift ini.';
-    } elseif ($c['tgToken'] === '' || !$c['tgChats']) {
+    } elseif ($c['tgChats'] && $c['tgToken'] === '') {
         $data['status'] = 'GAGAL';
-        $data['detail'] = 'Token Bot / Chat ID Telegram belum diisi.';
+        $data['detail'] = 'Token Bot Telegram belum diisi.';
+    } elseif (!$c['tgChats'] && ($relay || !$c['waAktif'])) {
+        $data['status'] = 'GAGAL';
+        $data['detail'] = $relay ? 'Mode relay butuh Telegram aktif (Token Bot & Chat ID).' : 'Telegram & WhatsApp nonaktif.';
     } else {
         // Pesan yang diteruskan ke WA = pesan Telegram yang sama (format @nomor agar ter-tag di WA)
         $text = $c['waAktif'] ? $msg['wa'] : $msg['tampil'];
@@ -305,7 +349,7 @@ function ar_process(array $c, string $tanggal, string $kode, string $tipe, strin
             $tgMsg[$chat] = $id;
         }
         $tgOk = !array_diff($c['tgChats'], array_keys($tgMsg));
-        if ($tgOk) $data['tg_at'] = $row && !$force && !empty($row['tg_at']) ? $row['tg_at'] : $now;
+        if ($tgOk && $c['tgChats']) $data['tg_at'] = $row && !$force && !empty($row['tg_at']) ? $row['tg_at'] : $now;
 
         // 2) WhatsApp: hanya setelah Telegram berhasil
         $waOk = !$c['waAktif'];
@@ -434,7 +478,9 @@ function auto_report_test(array $u): array {
     require_super($u);
     $c = auto_report_cfg();
     $out = ['tg' => [], 'wa' => null];
-    if ($c['tgToken'] === '' || !$c['tgChats']) {
+    if (!$c['tgAktif']) {
+        $out['tg'][] = 'Telegram nonaktif.';
+    } elseif ($c['tgToken'] === '' || !$c['tgChats']) {
         $out['tg'][] = 'Token Bot / Chat ID belum diisi.';
     } else {
         foreach ($c['tgChats'] as $chat) {
@@ -467,6 +513,34 @@ function auto_report_test(array $u): array {
             : (string)($r['message'] ?? 'Gagal');
     }
     return $out;
+}
+
+/**
+ * Kartu Akun Bot → WhatsApp: status / pairing / QR / putuskan lewat WA Gateway (sama seperti IMS).
+ * Hanya bisa bila HRIS menjangkau gateway (HRIS di PC gateway). Di hosting, hasilnya "tidak terjangkau".
+ */
+function auto_report_wa(array $p, array $u): array {
+    require_super($u);
+    $c = auto_report_cfg();
+    if ($c['waKey'] === '') {
+        return ['success' => false, 'unreachable' => true, 'message' => 'Kunci WA Gateway belum diisi (bagian Cara meneruskan).'];
+    }
+    $aksi = (string)($p['aksi'] ?? 'status');
+    if ($aksi === 'pair') {
+        $phone = norm_hp((string)($p['phone'] ?? $c['waPhone']));
+        if (strlen($phone) < 10) throw new InvalidArgumentException('Isi nomor WA pengirim dulu.');
+        set_settings(['ar_wa_phone' => (string)($p['phone'] ?? $c['waPhone'])]);
+        $r = ar_wa_call($c, 'POST', '/pair', ['phone' => $phone]);
+    } elseif ($aksi === 'qr') {
+        $r = ar_wa_call($c, 'POST', '/qr', []);
+    } elseif ($aksi === 'logout') {
+        $r = ar_wa_call($c, 'POST', '/logout', []);
+        audit_log($u['username'], 'AUTO_REPORT_WA', 'Putuskan WhatsApp');
+    } else {
+        $r = ar_wa_call($c, 'GET', '/status', null, 10);
+    }
+    if (empty($r['success']) && str_starts_with((string)($r['message'] ?? ''), 'WA Gateway tidak berjalan')) $r['unreachable'] = true;
+    return $r;
 }
 
 /** Daftar grup WhatsApp dari gateway (mode langsung), untuk dipilih sebagai tujuan. */

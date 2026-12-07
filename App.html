@@ -4005,57 +4005,84 @@
 
     function drawAutoReport(d) {
         const ico = n => '<span class="material-symbols-outlined">' + n + '</span>';
-        const h2 = (n, t) => '<h2><span class="material-symbols-outlined" style="font-size:22px;vertical-align:middle;margin-right:6px">' + n + '</span>' + t + '</h2>';
+        const sw = (name, on, label, id) => '<label class="bot-switch" title="' + label + '"><input type="checkbox" name="' + name + '"' + (id ? ' id="' + id + '"' : '') + (on ? ' checked' : '') + ' aria-label="' + label + '">' +
+            '<span class="bot-switch-track"><span class="bot-switch-thumb"></span></span></label>';
         const ST = { OK: ['ok', 'Terkirim'], GAGAL: ['err', 'Gagal'], KOSONG: ['', 'Belum ada data'], TERUSKAN: ['warn', 'Menunggu relay'] };
         const cur = S.master.current || {};
         const jam = v => v ? '<b class="mono">' + esc(v) + '</b>' : '<span class="muted">manual</span>';
         $('#arBody').innerHTML =
-            '<form id="fAr">' +
-            '<div class="card"><div class="card-head">' + h2('forward_to_inbox', 'Auto Report') +
-            '<span class="chip ' + (d.aktif ? 'ok' : '') + '">' + (d.aktif ? 'Aktif' : 'Nonaktif') + '</span></div>' +
-            '<p class="muted" style="margin-top:0">Report dikirim ke <b>Telegram</b> dulu. Setelah Telegram berhasil, pesan yang sama <b>diteruskan ke WhatsApp</b> (dengan tag @nomor). Gagal kirim dicoba ulang tiap menit sampai 60 menit setelah jam kirim.</p>' +
-            '<label class="check"><input type="checkbox" name="aktif"' + (d.aktif ? ' checked' : '') + '> <b>Aktifkan Auto Report</b></label>' +
-            '<label class="check"><input type="checkbox" name="req"' + (d.req ? ' checked' : '') + '> Request MPP (pada jam "Kirim request")</label>' +
-            '<label class="check"><input type="checkbox" name="real"' + (d.real ? ' checked' : '') + '> Realisasi / yang sudah hadir (pada jam "Kirim realisasi")</label>' +
-            '<div class="table-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Shift</th><th>Jam kerja</th><th>Kirim request</th><th>Kirim realisasi</th></tr></thead><tbody>' +
+            '<form id="fAr" autocomplete="off">' +
+            /* ---------- 1. Akun Bot ---------- */
+            '<section class="bot-card"><div class="bot-card-head"><div class="bot-title">' + '<span class="bot-card-ic material-symbols-outlined">smart_toy</span>' +
+            '<div><h4>Akun Bot</h4><p>Satu akun Telegram &amp; WhatsApp untuk Auto Report dan kirim otomatis.</p></div></div>' +
+            '<button class="btn sm primary">' + ico('save') + ' Simpan</button></div>' +
+            '<div class="bot-body"><div class="bot-channels">' +
+            // Telegram
+            '<div class="bot-panel"><div class="bot-panel-head"><span class="bot-panel-icon is-tg material-symbols-outlined">send</span><b>Telegram</b>' +
+            '<span class="bot-gap"></span>' + sw('tgAktif', d.tgAktif, 'Kirim ke Telegram') + '</div>' +
+            '<div class="bot-panel-body">' +
+            '<label class="bot-field"><span>Token Bot</span><span class="bot-eye-wrap"><input type="password" name="tgToken" id="arTok" class="bot-input mono" spellcheck="false" placeholder="123456789:AA... (dari @BotFather)" value="' + esc(d.tgToken) + '">' +
+            '<button type="button" class="bot-eye" id="arTokEye" title="Tampilkan token" aria-label="Tampilkan token" aria-pressed="false">' + ico('visibility') + '</button></span></label>' +
+            '<label class="bot-field"><span>Chat ID</span><textarea name="tgChat" rows="2" class="bot-input mono" placeholder="Satu per baris, grup diawali minus&#10;-1001234567890">' + esc(d.tgChat) + '</textarea></label>' +
+            '</div></div>' +
+            // WhatsApp
+            '<div class="bot-panel"><div class="bot-panel-head"><span class="bot-panel-icon is-wa material-symbols-outlined">chat</span><b>WhatsApp</b>' +
+            '<span class="bot-state" id="arWaState">-</span><span class="bot-gap"></span>' + sw('waAktif', d.waAktif, 'Kirim ke WhatsApp') + '</div>' +
+            '<div class="bot-panel-body">' +
+            '<div class="bot-grid2"><label class="bot-field"><span>Nomor pengirim</span><input type="tel" name="waPhone" id="arWaPhone" class="bot-input mono" placeholder="0822xxxxxxxx" value="' + esc(d.waPhone) + '"></label>' +
+            '<div class="bot-field"><span class="bot-field-row">Nama Bot ' + sw('botOn', d.botOn, 'Nama Bot WA', 'arBotOn') + '</span>' +
+            '<input type="text" name="botName" id="arBotName" maxlength="25" class="bot-input" style="font-weight:700" placeholder="HRIS Bot" value="' + esc(d.botName) + '"></div></div>' +
+            '<div class="bot-connect"><p class="bot-info" id="arWaInfo">Memeriksa WA Gateway...</p><div class="bot-btns">' +
+            '<button type="button" class="btn sm primary" id="arWaPair">' + ico('link') + ' Kode Pairing</button>' +
+            '<button type="button" class="btn sm" id="arWaQr">' + ico('qr_code_2') + ' QR</button>' +
+            '<button type="button" class="btn sm" id="arWaOut">' + ico('link_off') + ' Putuskan</button></div></div>' +
+            '<div class="bot-pair hidden" id="arWaPairBox"><p>Di HP nomor pengirim: WhatsApp → Perangkat tertaut → Tautkan perangkat → <b>Tautkan dengan nomor telepon</b>, lalu ketik kode:</p><p class="bot-code mono" id="arWaCode"></p></div>' +
+            '<div class="bot-pair hidden" id="arWaQrBox"><p>Di HP: WhatsApp → Perangkat tertaut → Tautkan perangkat, lalu scan:</p><img id="arWaQrImg" alt="QR WhatsApp" width="220" height="220"></div>' +
+            '<label class="bot-field"><span>CC Kirim Otomatis</span><textarea name="waCc" rows="2" class="bot-input mono" placeholder="Nomor 08xx, satu per baris">' + esc(d.waCc) + '</textarea></label>' +
+            '</div></div>' +
+            '</div></div></section>' +
+
+            /* ---------- 2. Report Auto MPP ---------- */
+            '<section class="bot-card"><div class="bot-card-head"><div class="bot-title"><span class="bot-card-ic material-symbols-outlined">forward_to_inbox</span>' +
+            '<div><h4>Auto Report MPP</h4><p>Request MPP &amp; realisasi hadir dikirim ke Telegram, lalu pesan yang sama diteruskan ke WhatsApp.</p></div></div>' +
+            '<div class="bot-btns"><span class="chip ' + (d.aktif ? 'ok' : '') + '">' + (d.aktif ? 'Aktif' : 'Nonaktif') + '</span>' + sw('aktif', d.aktif, 'Aktif / nonaktif Auto Report') +
+            '<button class="btn sm primary">' + ico('save') + ' Simpan</button></div></div>' +
+            '<div class="bot-body">' +
+            '<div class="bot-schedule"><label class="check"><input type="checkbox" name="req"' + (d.req ? ' checked' : '') + '> Request MPP (jam "Kirim request")</label>' +
+            '<label class="check"><input type="checkbox" name="real"' + (d.real ? ' checked' : '') + '> Realisasi / sudah hadir (jam "Kirim realisasi")</label>' +
+            '<p class="bot-info" style="flex:1 1 220px;text-align:right">Gagal kirim dicoba ulang tiap menit sampai 60 menit setelah jam kirim.</p></div>' +
+            '<div class="table-wrap"><table class="tbl"><thead><tr><th>Shift</th><th>Jam kerja</th><th>Kirim request</th><th>Kirim realisasi</th></tr></thead><tbody>' +
             d.jadwal.map(s => '<tr><td><b>' + esc(s.nama) + '</b></td><td class="mono">' + esc(s.mulai) + '–' + esc(s.selesai) + '</td><td>' + jam(s.kirimReq) + '</td><td>' + jam(s.kirim) + '</td></tr>').join('') +
-            '</tbody></table></div><p class="small muted">Jam kirim diatur di <a href="#" data-page="pengaturan">Pengaturan → Shift &amp; jam kirim WA</a>. Kirim request kosong = request tidak dikirim otomatis.</p></div>' +
-
-            '<div class="grid2" style="align-items:start">' +
-            '<div class="card"><div class="card-head">' + h2('send', 'Telegram') + '<span class="chip ' + (d.tgTokenAda ? 'ok' : 'warn') + '">' + (d.tgTokenAda ? 'Token tersimpan' : 'Belum diisi') + '</span></div>' +
-            '<label class="field"><span>Token Bot</span><input type="password" name="tgToken" autocomplete="off" placeholder="' + (d.tgTokenAda ? esc(d.tgToken) + ' — isi untuk mengganti' : '123456789:AAH…') + '"><small>Dari @BotFather.</small></label>' +
-            '<label class="field"><span>Chat ID</span><textarea name="tgChat" class="mono" style="min-height:64px" placeholder="-1001234567890">' + esc(d.tgChat) + '</textarea><small>Satu per baris. Grup diawali tanda minus. Bot harus sudah ada di grup tersebut.</small></label></div>' +
-
-            '<div class="card"><div class="card-head">' + h2('chat', 'Diteruskan ke WhatsApp') + '<label class="check" style="min-height:0"><input type="checkbox" name="waAktif"' + (d.waAktif ? ' checked' : '') + '> Aktif</label></div>' +
-            '<label class="field"><span>Cara meneruskan</span><select name="waMode" id="arMode">' +
+            '</tbody></table></div><p class="small muted" style="margin:0">Jam kirim diatur di <a href="#" data-page="pengaturan">Pengaturan → Shift &amp; jam kirim WA</a>. Kirim request kosong = tidak dikirim otomatis.</p>' +
+            '<div class="bot-channels">' +
+            '<div class="bot-panel"><div class="bot-panel-head"><span class="bot-panel-icon is-wa material-symbols-outlined">groups</span><b>Grup WhatsApp</b></div><div class="bot-panel-body">' +
+            '<label class="bot-field"><span>Tujuan</span><textarea name="waTarget" id="arWaTarget" rows="3" class="bot-input mono" placeholder="120363xxxxxxxx@g.us&#10;081234567890">' + esc(d.waTarget) + '</textarea></label>' +
+            '<div class="bot-btns" id="arGrpRow"><button type="button" class="btn sm" id="arGrp">' + ico('groups') + ' Ambil daftar grup</button></div><div id="arGrpList" class="bot-groups"></div>' +
+            '<p class="bot-info" id="arGrpHint">ID grup (…@g.us) atau nomor, satu per baris. Mode relay: lihat ID grup dengan <span class="mono">php tg_wa_relay.php grup</span> di PC gateway.</p></div></div>' +
+            '<div class="bot-panel"><div class="bot-panel-head"><span class="bot-panel-icon is-tg material-symbols-outlined">alt_route</span><b>Cara meneruskan</b></div><div class="bot-panel-body">' +
+            '<label class="bot-field"><span>Mode</span><select name="waMode" id="arMode" class="bot-input">' +
             '<option value="relay"' + (d.waMode !== 'langsung' ? ' selected' : '') + '>Lewat relay Telegram (HRIS di hosting)</option>' +
             '<option value="langsung"' + (d.waMode === 'langsung' ? ' selected' : '') + '>Langsung ke WA Gateway (HRIS di PC gateway)</option></select></label>' +
-            '<div id="arRelayBox" class="alert info small" style="margin-bottom:12px">Report disematkan (pin) di Chat ID <b>pertama</b>, lalu <span class="mono">tg_wa_relay.php</span> di PC WA Gateway meneruskannya ke WhatsApp dan menandai pesan dengan ✅. Syarat: bot jadi admin grup Telegram dengan izin <b>Sematkan pesan</b>, dan relay dijalankan di PC gateway (Task Scheduler tiap 1 menit: <span class="mono">php tg_wa_relay.php</span>). Isi <span class="mono">database/tg_wa_relay.json</span> di PC dengan token &amp; Chat ID pertama yang sama.</div>' +
-            '<div id="arDirectBox"><div class="grid2"><label class="field"><span>URL WA Gateway</span><input name="waUrl" class="mono" value="' + esc(d.waUrl) + '"></label>' +
-            '<label class="field"><span>Kunci gateway</span><input type="password" name="waKey" autocomplete="off" placeholder="' + (d.waKeyAda ? esc(d.waKey) + ' — isi untuk mengganti' : 'X-Gateway-Key') + '"></label></div>' +
-            (d.waKeyLokal ? '<label class="check small"><input type="checkbox" name="waKeyLokal"' + (d.waKeyAda ? '' : ' checked') + '> Pakai WA Gateway IMS di PC ini (kunci &amp; port diisi otomatis)</label>' : '') + '</div>' +
-            '<label class="field"><span>Tujuan WhatsApp</span><textarea name="waTarget" id="arWaTarget" class="mono" style="min-height:64px" placeholder="120363xxxxxxxx@g.us&#10;081234567890">' + esc(d.waTarget) + '</textarea><small>ID grup (…@g.us) atau nomor, satu per baris. Mode relay: lihat ID grup dengan <span class="mono">php tg_wa_relay.php grup</span> di PC gateway.</small></label>' +
-            '<div class="row" id="arGrpRow"><button type="button" class="btn sm" id="arGrp">' + ico('groups') + ' Ambil daftar grup</button></div><div id="arGrpList"></div></div>' +
-            '</div>' +
+            '<p class="bot-info" id="arRelayBox">Report disematkan (pin) di Chat ID <b>pertama</b>, lalu <span class="mono">tg_wa_relay.php</span> di PC WA Gateway meneruskannya ke WhatsApp dan menandai pesan dengan ✅. Bot harus admin grup Telegram dengan izin <b>Sematkan pesan</b>.</p>' +
+            '<div class="bot-grid2"><label class="bot-field"><span>URL WA Gateway</span><input name="waUrl" class="bot-input mono" value="' + esc(d.waUrl) + '"></label>' +
+            '<label class="bot-field"><span>Kunci gateway</span><input type="password" name="waKey" class="bot-input mono" placeholder="' + (d.waKeyAda ? esc(d.waKey) + ' — isi untuk mengganti' : 'X-Gateway-Key') + '"></label></div>' +
+            (d.waKeyLokal ? '<label class="check small"><input type="checkbox" name="waKeyLokal"' + (d.waKeyAda ? '' : ' checked') + '> Pakai WA Gateway IMS di PC ini (kunci &amp; port otomatis)</label>' : '') +
+            '</div></div></div>' +
+            '<div class="bot-schedule"><b class="small">Kirim sekarang</b>' +
+            '<label class="bot-field"><span>Tanggal</span><input type="date" id="arTgl" class="bot-input" value="' + esc(cur.tanggal || S.master.today) + '"></label>' +
+            '<label class="bot-field"><span>Shift</span><select id="arShift" class="bot-input">' + d.jadwal.map(s => '<option value="' + esc(s.kode) + '"' + (s.kode === cur.kode ? ' selected' : '') + '>' + esc(s.nama) + '</option>').join('') + '</select></label>' +
+            '<label class="bot-field"><span>Report</span><select id="arTipe" class="bot-input"><option value="REQ">Request MPP</option><option value="REAL">Realisasi hadir</option></select></label>' +
+            '<div class="bot-btns" style="margin-left:auto"><button type="button" class="btn sm" id="arTes">' + ico('network_check') + ' Tes koneksi</button>' +
+            '<button type="button" class="btn sm primary" id="arKirim">' + ico('send') + ' Kirim</button></div></div>' +
+            '</div></section></form>' +
 
-            '<div class="row" style="margin:4px 0 16px"><button class="btn primary">' + ico('save') + ' Simpan</button>' +
-            '<button type="button" class="btn" id="arTes">' + ico('network_check') + ' Tes koneksi</button></div></form>' +
-
-            '<div class="card"><div class="card-head">' + h2('rocket_launch', 'Kirim sekarang') + '</div>' +
-            '<p class="small muted" style="margin-top:0">Kirim ulang satu report secara manual lewat jalur Telegram → WhatsApp (tidak menunggu jadwal).</p>' +
-            '<div class="row" style="align-items:flex-end">' +
-            '<label class="field" style="margin:0"><span>Tanggal</span><input type="date" id="arTgl" value="' + esc(cur.tanggal || S.master.today) + '"></label>' +
-            '<label class="field" style="margin:0"><span>Shift</span><select id="arShift">' + d.jadwal.map(s => '<option value="' + esc(s.kode) + '"' + (s.kode === cur.kode ? ' selected' : '') + '>' + esc(s.nama) + '</option>').join('') + '</select></label>' +
-            '<label class="field" style="margin:0"><span>Report</span><select id="arTipe"><option value="REQ">Request MPP</option><option value="REAL">Realisasi hadir</option></select></label>' +
-            '<button type="button" class="btn primary" id="arKirim">' + ico('send') + ' Kirim</button></div></div>' +
-
-            '<div class="card"><div class="card-head">' + h2('schedule', 'Penjadwal') +
-            '<span class="chip ' + (d.cronOn ? 'ok' : 'warn') + '">' + (d.cronOn ? 'Task Scheduler jalan' : 'Ikut pemakaian aplikasi') + '</span></div>' +
-            '<p class="small muted" style="margin-top:0">' + (d.cronOn ? 'Terakhir jalan ' + esc(d.cronAt) + '.' :
-                'Task Scheduler belum terdeteksi' + (d.cronAt ? ' (terakhir ' + esc(d.cronAt) + ')' : '') + '. Report tetap dicek saat aplikasi sedang dibuka orang, tetapi bisa terlambat bila tidak ada yang membuka. Agar tepat waktu, buat tugas Windows Task Scheduler tiap 1 menit dengan perintah:') + '</p>' +
-            (d.cronOn ? '' : '<div class="row" style="flex-wrap:nowrap"><input readonly class="mono" id="arCmd" value="' + esc(d.phpCmd) + '"><button type="button" class="btn sm" id="arCmdCopy">' + ico('content_copy') + ' Salin</button></div>') + '</div>' +
-
-            '<div class="card"><div class="card-head">' + h2('history', 'Riwayat kirim') + '<button type="button" class="btn sm ghost" id="arReload">' + ico('refresh') + ' Muat ulang</button></div>' +
+            /* ---------- 3. Penjadwal & riwayat ---------- */
+            '<section class="bot-card"><div class="bot-card-head"><div class="bot-title"><span class="bot-card-ic material-symbols-outlined">history</span>' +
+            '<div><h4>Riwayat kirim</h4><p>' + (d.cronOn ? 'Task Scheduler jalan, terakhir ' + esc(d.cronAt) + '.' :
+                'Task Scheduler belum terdeteksi' + (d.cronAt ? ' (terakhir ' + esc(d.cronAt) + ')' : '') + ': report dicek saat aplikasi sedang dibuka orang.') + '</p></div></div>' +
+            '<div class="bot-btns"><span class="chip ' + (d.cronOn ? 'ok' : 'warn') + '">' + (d.cronOn ? 'Terjadwal' : 'Ikut pemakaian') + '</span>' +
+            '<button type="button" class="btn sm ghost" id="arReload">' + ico('refresh') + ' Muat ulang</button></div></div><div class="bot-body">' +
+            (d.cronOn ? '' : '<div class="bot-field"><span>Agar tepat waktu, buat Task Scheduler tiap 1 menit dengan perintah:</span><div class="row" style="flex-wrap:nowrap"><input readonly class="bot-input mono" value="' + esc(d.phpCmd) + '"><button type="button" class="btn sm" id="arCmdCopy">' + ico('content_copy') + ' Salin</button></div></div>') +
             (d.log.length ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>Waktu</th><th>Tanggal</th><th>Shift</th><th>Report</th><th>Status</th><th>Telegram</th><th>WhatsApp</th><th>Keterangan</th></tr></thead><tbody>' +
                 d.log.map(r => {
                     const st = ST[r.status] || ['', r.status];
@@ -4063,12 +4090,88 @@
                         '<td>' + (r.tipe === 'REQ' ? 'Request' : 'Realisasi') + '</td><td><span class="chip xs ' + st[0] + '">' + st[1] + '</span></td>' +
                         '<td class="small">' + (r.tg_at ? esc(r.tg_at.slice(11, 16)) : '—') + '</td><td class="small">' + (r.wa_at ? esc(r.wa_at.slice(11, 16)) : '—') + '</td>' +
                         '<td class="small">' + esc(r.detail || '') + (r.via ? ' <span class="muted">(' + esc(r.via) + ', ' + esc(r.percobaan) + 'x)</span>' : '') + '</td></tr>';
-                }).join('') + '</tbody></table></div>' : '<div class="empty">Belum ada report terkirim.</div>') + '</div>';
+                }).join('') + '</tbody></table></div>' : '<div class="empty">Belum ada report terkirim.</div>') + '</div></section>';
 
+        /* ---------- perilaku ---------- */
         $('#fAr').onsubmit = async e => {
             e.preventDefault();
-            try { drawAutoReport(await call('autoReportSave', formData(e.target))); toast('Auto Report disimpan.', 'ok'); } catch (x) { fail(x); }
+            try {
+                const r = await call('autoReportSave', formData(e.target));
+                drawAutoReport(r);
+                toast(r.note || 'Akun Bot & Auto Report disimpan.', r.note ? 'err' : 'ok');
+            } catch (x) { fail(x); }
         };
+        $('#arTokEye').onclick = () => {
+            const i = $('#arTok'), show = i.type === 'password';
+            i.type = show ? 'text' : 'password';
+            $('#arTokEye').setAttribute('aria-pressed', String(show));
+            $('#arTokEye').title = show ? 'Sembunyikan token' : 'Tampilkan token';
+            $('.material-symbols-outlined', $('#arTokEye')).textContent = show ? 'visibility_off' : 'visibility';
+        };
+        const syncBot = () => { $('#arBotName').disabled = !$('#arBotOn').checked; };
+        $('#arBotOn').onchange = syncBot; syncBot();
+        const syncMode = () => {
+            const relay = $('#arMode').value === 'relay';
+            $('#arRelayBox').classList.toggle('hidden', !relay);
+            $('#arGrpRow').classList.toggle('hidden', relay);
+            if (relay) $('#arGrpList').innerHTML = '';
+        };
+        $('#arMode').onchange = syncMode; syncMode();
+
+        // Status WhatsApp seperti Akun Bot IMS; di hosting gateway tidak terjangkau → dikelola di IMS
+        const WA_STATE = {
+            open: ['Terhubung', 'ok'], connecting: ['Menyambung...', ''], qr: ['Menunggu scan QR', 'warn'],
+            pairing: ['Menunggu kode pairing', 'warn'], logged_out: ['Belum terhubung', ''], idle: ['Belum terhubung', '']
+        };
+        let waTimer = null;
+        const waRender = r => {
+            const dd = r && r.success ? r.data : null, badge = $('#arWaState'), info = $('#arWaInfo');
+            if (!badge) return null;
+            $('#arWaPairBox').classList.toggle('hidden', !(dd && dd.state === 'pairing' && dd.pairing_code));
+            $('#arWaQrBox').classList.toggle('hidden', !(dd && dd.state === 'qr' && dd.qr));
+            ['#arWaPair', '#arWaQr', '#arWaOut'].forEach(s => { $(s).disabled = !!(r && r.unreachable); });
+            if (!dd) {
+                badge.className = 'bot-state'; badge.textContent = r && r.unreachable ? 'Lewat relay PC' : 'Gateway mati';
+                info.textContent = r && r.unreachable
+                    ? 'HRIS tidak menjangkau WA Gateway. Hubungkan / putuskan nomor di IMS → Akun Bot; report tetap diteruskan oleh relay PC.'
+                    : ((r && r.message) || 'WA Gateway tidak berjalan.');
+                return null;
+            }
+            const st = WA_STATE[dd.state] || [dd.state, ''];
+            badge.className = 'bot-state ' + st[1]; badge.textContent = st[0];
+            if (dd.state === 'pairing') $('#arWaCode').textContent = String(dd.pairing_code || '').replace(/(.{4})(?=.)/, '$1-');
+            if (dd.state === 'qr') $('#arWaQrImg').src = dd.qr;
+            info.textContent = dd.state === 'open'
+                ? 'Terhubung sebagai ' + (dd.me && dd.me.name ? dd.me.name + ' · ' : '') + '+' + ((dd.me && dd.me.phone) || '-') + '.'
+                : dd.error || (dd.state === 'connecting' ? 'Menyambung ke WhatsApp...' : 'Belum terhubung.');
+            return dd;
+        };
+        const waLoad = async () => {
+            clearTimeout(waTimer);
+            let r; try { r = await call('autoReportWa', { aksi: 'status' }, { silent: true }); } catch (x) { r = { success: false, message: x.message }; }
+            const dd = waRender(r);
+            // Selama menunggu scan / kode pairing, cek ulang tiap 3 detik selama tab masih terbuka
+            if (dd && ['connecting', 'qr', 'pairing'].indexOf(dd.state) >= 0) waTimer = setTimeout(() => { if ($('#arWaState')) waLoad(); }, 3000);
+        };
+        const waDo = async (aksi, extra) => {
+            try {
+                const r = await call('autoReportWa', Object.assign({ aksi: aksi }, extra || {}));
+                if (!r.success) toast(r.message || 'Gagal.', 'err');
+                waRender(r); waLoad();
+            } catch (x) { fail(x); }
+        };
+        $('#arWaPair').onclick = () => {
+            const ph = $('#arWaPhone').value.trim();
+            if (ph.replace(/\D/g, '').length < 10) return toast('Isi nomor WA pengirim dulu.', 'err');
+            waDo('pair', { phone: ph });
+        };
+        $('#arWaQr').onclick = () => waDo('qr');
+        $('#arWaOut').onclick = async () => {
+            if (!await confirmBox('Putuskan WhatsApp?', 'Sesi nomor pengirim dihapus dari PC gateway (juga dipakai IMS). Untuk mengirim lagi harus dihubungkan ulang.', 'Putuskan', 'danger')) return;
+            waDo('logout');
+        };
+        waLoad();
+
         $('#arTes').onclick = async () => {
             try {
                 const r = await call('autoReportTes', {});
@@ -4082,21 +4185,19 @@
         $('#arGrp').onclick = async () => {
             try {
                 const g = await call('autoReportGrup', {});
-                $('#arGrpList').innerHTML = g.length ? '<div class="table-wrap" style="margin-top:8px;max-height:240px"><table class="tbl"><thead><tr><th>Grup</th><th>Anggota</th><th></th></tr></thead><tbody>' +
-                    g.map(x => '<tr><td>' + esc(x.subject) + '<div class="small muted mono">' + esc(x.id) + '</div></td><td class="num">' + esc(x.size) + '</td>' +
-                        '<td class="act"><button type="button" class="btn sm" data-ar-g="' + esc(x.id) + '">' + ico('add') + ' Pakai</button></td></tr>').join('') +
-                    '</tbody></table></div>' : '<div class="empty">Nomor bot belum masuk grup mana pun.</div>';
-                $$('[data-ar-g]').forEach(b => b.onclick = () => {
-                    const ta = $('#arWaTarget'), list = ta.value.split('\n').map(x => x.trim()).filter(String);
-                    if (list.indexOf(b.dataset.arG) < 0) list.push(b.dataset.arG);
+                const chosen = $('#arWaTarget').value.split('\n').map(x => x.trim()).filter(String);
+                $('#arGrpList').innerHTML = g.length ? g.map(x => '<label class="bot-group"><input type="checkbox" value="' + esc(x.id) + '"' + (chosen.indexOf(x.id) >= 0 ? ' checked' : '') + '>' +
+                    '<span>' + esc(x.subject) + '</span><em>' + esc(x.size) + ' anggota</em></label>').join('') : '<p class="bot-info">Belum ada grup.</p>';
+                $$('#arGrpList input').forEach(cb => cb.onchange = () => {
+                    const ta = $('#arWaTarget'), list = ta.value.split('\n').map(x => x.trim()).filter(x => x && x !== cb.value);
+                    if (cb.checked) list.push(cb.value);
                     ta.value = list.join('\n');
-                    toast('Ditambahkan. Klik Simpan.', 'ok');
                 });
             } catch (x) { fail(x); }
         };
         $('#arKirim').onclick = async () => {
             const tipe = $('#arTipe').value, tgl = $('#arTgl').value, sh = $('#arShift').value;
-            if (!await confirmBox('Kirim report sekarang?', (tipe === 'REQ' ? 'Request MPP' : 'Realisasi hadir') + ' ' + shiftName(sh) + ', ' + fmtTgl(tgl) + '\nDikirim ke Telegram lalu diteruskan ke WhatsApp.', 'Kirim', 'primary')) return;
+            if (!await confirmBox('Kirim report sekarang?', (tipe === 'REQ' ? 'Request MPP' : 'Realisasi hadir') + ' ' + shiftName(sh) + ', ' + fmtTgl(tgl) + '\nDikirim ke Telegram lalu diteruskan ke WhatsApp (pengaturan yang sudah disimpan).', 'Kirim', 'primary')) return;
             try {
                 const r = await call('autoReportKirim', { tanggal: tgl, shift: sh, tipe: tipe });
                 const h = r.hasil || {};
@@ -4104,14 +4205,6 @@
                 drawAutoReport(r.cfg);
             } catch (x) { fail(x); }
         };
-        const syncMode = () => {
-            const relay = $('#arMode').value === 'relay';
-            $('#arRelayBox').classList.toggle('hidden', !relay);
-            $('#arDirectBox').classList.toggle('hidden', relay);
-            $('#arGrpRow').classList.toggle('hidden', relay);
-            if (relay) $('#arGrpList').innerHTML = '';
-        };
-        $('#arMode').onchange = syncMode; syncMode();
         $('#arReload').onclick = async () => { try { drawAutoReport(await call('autoReportCek', {})); } catch (x) { fail(x); } };
         if ($('#arCmdCopy')) $('#arCmdCopy').onclick = async () => toast(await copyText(d.phpCmd) ? 'Perintah disalin.' : 'Gagal menyalin.', 'ok');
     }
