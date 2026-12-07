@@ -380,6 +380,11 @@ function save_user(array $p, array $currentUser): bool {
     }
     $isNew = !$row;
 
+    // Ubah peran hanya oleh super admin: selain itu peran lama dipertahankan (akun baru = VIEWER)
+    if (!is_super($currentUser)) {
+        $role = $isNew ? 'VIEWER' : strtoupper((string)$row['role']);
+    }
+
     if ($isNew && isset($p['isNew']) && $p['isNew'] === false) throw new RuntimeException('Pengguna tidak ditemukan.');
     if (!$isNew && isset($p['isNew']) && $p['isNew'] === true) throw new RuntimeException('Username sudah dipakai.');
     if ($isNew && mb_strlen((string)($p['password'] ?? '')) < 8) throw new RuntimeException('Password awal minimal 8 karakter.');

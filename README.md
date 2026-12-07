@@ -44,7 +44,7 @@ Kategori Lean 6S: **Sort** (Seiri), **Set in Order** (Seiton), **Shine** (Seiso)
 
 Satu akun untuk dua aplikasi: di halaman login (`/login`) pilih **HRIS** atau **Monitoring 6S**, lalu masuk dengan **username + password HRIS** yang sama. Dari sidebar HRIS ada tautan **Monitoring 6S**, dan dari 6S ada menu **Buka HRIS** — tanpa login ulang.
 
-Role 6S bawaan mengikuti role HRIS: Admin → Admin, Supervisor → Auditor, Leader → PIC, Viewer → Viewer. Admin 6S bisa mengubah role, tim/area, dan status aktif 6S per user.
+Role 6S bawaan mengikuti role HRIS: Admin → Admin, Supervisor → Auditor, Leader → PIC, Viewer → Viewer. Admin 6S bisa mengubah tim/area dan status aktif 6S per user; role (HRIS maupun 6S) hanya bisa diubah oleh Super Admin.
 
 **Pembagian tugas.** Diatur dengan aturan `TUGAS_OTOMATIS` di Master Data → Aturan poin.
 

@@ -1909,6 +1909,8 @@ function apiSaveUser($token, $d): array {
     if (!$u) throw new RuntimeException('User tidak ditemukan di HRIS. Tambahkan akun di HRIS → Pengaturan → Pengguna.');
     $role = r5_str($d['role'] ?? '');
     if ($role !== '' && !in_array($role, R5_ROLES, true)) throw new RuntimeException('Role tidak valid.');
+    // Ubah role hanya oleh super admin: selain itu role 6S yang sekarang dipertahankan
+    if (empty($me['super'])) $role = $u['custom'] ? r5_str($u['role']) : '';
     $areaId = r5_str($d['areaId'] ?? '');
     if ($areaId !== '' && !r5_find_area($areaId)) throw new RuntimeException('Area tidak valid.');
     $aktif = ($d['aktif'] ?? true) !== false;
@@ -1992,7 +1994,8 @@ function apiSaveChecklist($token, $areaId, $items): array {
  * Tiap baris: Username HRIS, Kode area / nama area / nama tim, Role 6S (opsional, kosong = ikut role HRIS).
  */
 function apiImportUsers($token, $rows): array {
-    r5_auth($token, 'admin', true);
+    $me = r5_auth($token, 'admin', true);
+    $super = !empty($me['super']);
     $areas = db_all("SELECT * FROM r5_area");
     $tm = r5_timmap($areas);
     $findAreaId = function ($v) use ($areas, $tm) {
@@ -2001,7 +2004,7 @@ function apiImportUsers($token, $rows): array {
         foreach ($areas as $x) if (r5_norm($tm[$x['area_id']]) === $k) return $x['area_id'];
         return null;
     };
-    return db_transaction(function () use ($rows, $findAreaId) {
+    return db_transaction(function () use ($rows, $findAreaId, $super) {
         $seen = []; $diubah = 0; $gagal = [];
         foreach ((array)$rows as $i => $r) {
             $r = array_values((array)$r);
@@ -2018,6 +2021,12 @@ function apiImportUsers($token, $rows): array {
             if ($roleIn !== '') {
                 foreach (R5_ROLES as $x) if (strtolower($x) === strtolower($roleIn)) $role = $x;
                 if ($role === '') { $gagal[] = $no . ': role "' . $roleIn . '" tidak valid'; continue; }
+            }
+            if (!$super) {
+                // Ubah role hanya oleh super admin: role lama dipertahankan, tim tetap diperbarui
+                $lama = $u['custom'] ? r5_str($u['role']) : '';
+                if ($roleIn !== '' && $role !== $lama) $gagal[] = $no . ': role ' . $uname . ' tidak diubah (hanya Super Admin)';
+                $role = $lama;
             }
             r5_set_profile($u, $role, $areaId, true);
             $seen[mb_strtolower($u['nik'])] = 1;
@@ -2114,6 +2123,11 @@ function r6_harian_pic(array $ctx, string $areaId, string $shift): array {
         if (($ctx['jad'][(string)$u['operator_id']] ?? '') === $shift) $out[] = ['nik' => $u['nik'], 'nama' => $u['nama']];
     }
     return $out;
+}
+
+/** Akhiran SELECT untuk mengunci baris di dalam transaksi (MySQL); SQLite sudah mengunci seluruh file saat menulis. */
+function r6_lock(): string {
+    return db()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
 }
 
 function r6_harian_id(string $tgl, string $shift, string $areaId): string {
@@ -2346,9 +2360,10 @@ function apiHarianSimpan($token, $d): array {
 
     $foto = foto_save((string)$d['foto'], R5_FOTO_DIM, true);
     $lama = '';
-    try {
-        $res = db_transaction(function () use ($id, $tgl, $shKode, $sh, $area, $pics, $u, $now, $rS, $foto, $tindakan, &$lama) {
-            $row = db_row("SELECT * FROM r6_harian WHERE id = ?", [$id]);
+    $simpan = function () use ($id, $tgl, $shKode, $sh, $area, $pics, $u, $now, $rS, $foto, $tindakan, &$lama) {
+            // Kunci baris: dua PIC yang menyimpan S berbeda bersamaan tidak saling menimpa isian
+            // (sebelumnya isian bisa hilang -> task tertahan 5/6, tidak dapat poin, lalu terpotong "terlewat").
+            $row = db_row("SELECT * FROM r6_harian WHERE id = ?" . r6_lock(), [$id]);
             if ($row && $row['status'] !== 'Proses') throw new RuntimeException('Task 6S harian ini sudah ' . $row['status'] . '.');
             $det = r6_harian_detail($row['detail'] ?? null);
             foreach ($det as &$x) {
@@ -2377,7 +2392,15 @@ function apiHarianSimpan($token, $d): array {
                 }
             }
             return $lengkap;
-        });
+    };
+    try {
+        try {
+            $res = db_transaction($simpan);
+        } catch (PDOException $e) {
+            // Baris task baru dibuat bersamaan oleh PIC lain (duplikat id): ulangi sekali, kini baris sudah ada
+            $lama = '';
+            $res = db_transaction($simpan);
+        }
     } catch (Throwable $e) {
         foto_delete_file($foto);
         throw $e;
@@ -2393,8 +2416,13 @@ function apiHarianSimpan($token, $d): array {
             $t = r6_buat_temuan($u, ['areaId' => $area['area_id'], 'kategoriR' => $rS, 'tingkat' => $d['tingkat'], 'deskripsi' => $tindakan,
                 'lokasi' => '6S harian ' . $sh['nama'], 'fotoId' => $foto, 'harian' => true]);
             $temuan = $t['id'];
-            $det[$idx]['temuanId'] = $temuan;
-            db_update('r6_harian', ['detail' => json_encode($det, JSON_UNESCAPED_UNICODE)], 'id = ?', [$id]);
+            // Baca ulang & kunci: S lain yang disimpan selama temuan dibuat tidak boleh tertimpa
+            db_transaction(function () use ($id, $rS, $foto, $temuan) {
+                $cur = r6_harian_detail(db_val("SELECT detail FROM r6_harian WHERE id = ?" . r6_lock(), [$id]));
+                foreach ($cur as &$x) if ($x['r'] === $rS && $x['foto'] === $foto) $x['temuanId'] = $temuan;
+                unset($x);
+                db_update('r6_harian', ['detail' => json_encode($cur, JSON_UNESCAPED_UNICODE)], 'id = ?', [$id]);
+            });
         } catch (Throwable $e) { $gagal = $e->getMessage(); }
     }
     return ['rec' => r6_harian_out(db_row("SELECT * FROM r6_harian WHERE id = ?", [$id])), 'selesai' => $res, 'temuan' => $temuan, 'gagal' => $gagal];

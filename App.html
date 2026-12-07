@@ -3600,12 +3600,13 @@
             title: isNew ? 'Tambah pengguna' : 'Ubah ' + u.username,
             body: '<div class="grid2"><label class="field"><span>Username *</span><input name="username" value="' + esc(u.username) + '"' + (isNew ? '' : ' readonly') + ' autocapitalize="none"></label>' +
                 '<label class="field"><span>Nama</span><input name="nama" value="' + esc(u.nama) + '"></label></div>' +
-                '<label class="field"><span>Peran</span><select name="role">' + [
+                '<label class="field"><span>Peran</span><select name="role"' + (isSuper() ? '' : ' disabled') + '>' + [
                     ['ADMIN', 'Admin — Akses penuh semua menu'],
                     ['SUPERVISOR', 'Supervisor — Akses penuh semua menu + Menu Approval Request OS'],
                     ['LEADER', 'Leader / PIC — Hanya Request OS, Jadwal IEG, Absensi, Jadwal (View Saja) & Rekap MPP'],
                     ['VIEWER', 'Viewer — Lihat saja']
-                ].map(r => '<option value="' + r[0] + '"' + (u.role === r[0] ? ' selected' : '') + '>' + r[1] + '</option>').join('') + '</select></label>' +
+                ].map(r => '<option value="' + r[0] + '"' + ((isNew && !isSuper() ? 'VIEWER' : u.role) === r[0] ? ' selected' : '') + '>' + r[1] + '</option>').join('') + '</select>' +
+                (isSuper() ? '' : '<small>Peran hanya bisa diubah oleh Super Admin.' + (isNew ? ' Akun baru dibuat sebagai Viewer.' : '') + '</small>') + '</label>' +
                 '<div class="field"><span>Bagian yang dipegang (Leader)</span><div class="days-pick">' + S.master.bagian.map(b => '<label><input type="checkbox" data-multi="1" name="bagian" value="' + b.kode + '"' + (u.bagian.indexOf(b.kode) >= 0 ? ' checked' : '') + '>' + esc(b.nama) + '</label>').join('') + '</div><small>Kosong = semua bagian.</small></div>' +
                 '<label class="field"><span>' + (isNew ? 'Password awal *' : 'Reset password') + '</span><input type="password" name="password" autocomplete="new-password" placeholder="' + (isNew ? 'min 6 karakter' : 'kosongkan bila tidak diubah') + '"><small>Pengguna wajib mengganti saat login pertama.</small></label>' +
                 '<label class="field"><span>Data operator terkait</span><select name="operatorId"><option value="">— Tidak ditautkan —</option>' +
